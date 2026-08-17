@@ -780,6 +780,9 @@ func (w *Window) processEvent(e event.Event) bool {
 			w.updateAnimation()
 		}
 		if f := w.decorations.Config.Focused; f != wasFocused {
+			if !f {
+				w.queue.Queue(pointer.Event{Kind: pointer.Cancel})
+			}
 			w.queue.Queue(key.FocusEvent{Focus: f})
 		}
 		t, handled := w.queue.WakeupTime()
