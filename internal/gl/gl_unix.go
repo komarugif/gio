@@ -662,12 +662,12 @@ func (f *Functions) load(forceES bool) error {
 	case runtime.GOOS == "ios":
 		libNames = []string{"/System/Library/Frameworks/OpenGLES.framework/OpenGLES"}
 	case runtime.GOOS == "android":
-		libNames = []string{"libGLESv2.so", "libGLESv3.so"}
+		libNames = []string{"libGLESv3.so", "libGLESv2.so"}
 	case runtime.GOOS == "haiku":
 		// The functions of OSMesa, which Gio draws with (app/gl_haiku.go).
 		libNames = []string{"libOSMesa.so.8", "libOSMesa.so"}
 	default:
-		libNames = []string{"libGLESv2.so.2", "libGLESv2.so.3.0"}
+		libNames = []string{"libGLESv2.so.3.0", "libGLESv2.so.2"}
 	}
 	for _, lib := range libNames {
 		if h := dlopen(lib); h != nil {
