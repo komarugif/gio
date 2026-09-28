@@ -129,7 +129,7 @@ const maxPaintDepth = 32
 // colrPainter draws the paints of one font.
 type colrPainter struct {
 	// outline is the outline of a glyph, in font units.
-	outline func(gid tables.GlyphID) (font.GlyphOutline, bool)
+	outline func(gid font.GID) (font.GlyphOutline, bool)
 	// base is the paint of a color glyph another paint refers to.
 	base func(gid tables.GlyphID) (tables.PaintTable, bool)
 	// layers are the paints of a PaintColrLayers.
@@ -191,7 +191,7 @@ func (p *colrPainter) bounds(paint tables.PaintTable, m affine, depth int) (minX
 			union(l, m)
 		}
 	case tables.PaintGlyph:
-		outline, has := p.outline(tables.GlyphID(paint.GlyphID))
+		outline, has := p.outline(font.GID(paint.GlyphID))
 		if !has {
 			return
 		}
@@ -276,7 +276,7 @@ func (p *colrPainter) fill(dst *image.RGBA, src image.Image, clip *image.Alpha) 
 // glyphMask is the coverage of a glyph's outline under m, nil for a glyph
 // without one.
 func (p *colrPainter) glyphMask(gid tables.GlyphID, m affine) *image.Alpha {
-	outline, ok := p.outline(gid)
+	outline, ok := p.outline(font.GID(gid))
 	if !ok || len(outline.Segments) == 0 {
 		return nil
 	}

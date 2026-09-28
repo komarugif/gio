@@ -37,7 +37,7 @@ func testPainter(layers ...tables.PaintTable) *colrPainter {
 		}}
 	}
 	return &colrPainter{
-		outline: func(gid tables.GlyphID) (font.GlyphOutline, bool) {
+		outline: func(gid font.GID) (font.GlyphOutline, bool) {
 			switch gid {
 			case 1:
 				return square(0), true

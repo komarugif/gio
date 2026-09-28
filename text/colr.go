@@ -34,7 +34,7 @@ func colorGlyphOutline(face *font.Face, glyph font.GlyphColor) font.GlyphOutline
 		if l.PaletteIndex != foregroundIndex {
 			continue
 		}
-		if o, ok := face.GlyphDataOutline(l.GlyphID); ok {
+		if o, ok := face.GlyphDataOutline(font.GID(l.GlyphID)); ok {
 			outline.Segments = append(outline.Segments, o.Segments...)
 		}
 	}
@@ -71,7 +71,7 @@ func colorGlyphImage(face *font.Face, gid font.GID, glyph font.GlyphColor, ppem 
 		if l.PaletteIndex == foregroundIndex || int(l.PaletteIndex) >= len(palette) {
 			continue
 		}
-		outline, ok := face.GlyphDataOutline(l.GlyphID)
+		outline, ok := face.GlyphDataOutline(font.GID(l.GlyphID))
 		if !ok || len(outline.Segments) == 0 {
 			continue
 		}
