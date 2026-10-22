@@ -650,6 +650,10 @@ func (w *x11Window) pointerButton(release bool, button uint, pos f32.Point, t C.
 		// scroll right
 		ev.Kind = pointer.Scroll
 		ev.Scroll.X = +scrollScale
+	case 8:
+		btn = pointer.ButtonQuaternary
+	case 9:
+		btn = pointer.ButtonQuinary
 	default:
 		return
 	}
