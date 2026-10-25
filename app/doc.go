@@ -61,6 +61,13 @@ For example, to display a blank but otherwise functional window:
 The [Events] iterator yields app-specific events such as [URLEvent]. [Window.Event]
 yields events that target a particular window.
 
+# iOS
+
+Gio programs need iOS 13 or tvOS 13 and run with the UIScene life cycle.
+The Info.plist of the app must contain a UIApplicationSceneManifest, which
+needs no scene configurations; the gogio tool adds it. Without it, the app
+starts without a window.
+
 # Permissions
 
 The packages under gioui.org/app/permission should be imported
