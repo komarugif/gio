@@ -650,6 +650,7 @@ var (
 
 const (
 	SDK_VERSION          = 7
+	DRIVER_TYPE_UNKNOWN  = 0
 	DRIVER_TYPE_HARDWARE = 1
 	DRIVER_TYPE_WARP     = 5
 
@@ -1642,10 +1643,7 @@ func DeviceName(dev *Device) (name, driver string, vendorID, deviceID uint32) {
 		return "", "", 0, 0
 	}
 	name = fmt.Sprintf("%s (%04x:%04x)", windows.UTF16ToString(desc.Description[:]), desc.VendorId, desc.DeviceId)
-	if version != 0 {
-		driver = fmt.Sprintf("%d.%d.%d.%d", version>>48, version>>32&0xffff, version>>16&0xffff, version&0xffff)
-	}
-	return name, driver, desc.VendorId, desc.DeviceId
+	return name, FormatDriverVersion(version), desc.VendorId, desc.DeviceId
 }
 
 // adapterDesc describes the adapter of dev, with the version of its user
@@ -1665,20 +1663,197 @@ func adapterDesc(dev *Device) (DXGI_ADAPTER_DESC, uint64, error) {
 	if err != nil {
 		return DXGI_ADAPTER_DESC{}, 0, err
 	}
-	// CheckInterfaceSupport tells the driver's version for IDXGIDevice,
-	// as Chromium asks it.
+	return desc, adapter.driverVersion(), nil
+}
+
+// driverVersion is the version of the adapter's user mode driver, zero if
+// it does not tell it. CheckInterfaceSupport tells it for IDXGIDevice, as
+// Chromium asks it; it loads no driver.
+func (a *IDXGIAdapter) driverVersion() uint64 {
 	var driver uint64
 	r, _, _ := syscall.Syscall(
-		adapter.Vtbl.CheckInterfaceSupport,
+		a.Vtbl.CheckInterfaceSupport,
 		3,
-		uintptr(unsafe.Pointer(adapter)),
+		uintptr(unsafe.Pointer(a)),
 		uintptr(unsafe.Pointer(&IID_IDXGIDevice)),
 		uintptr(unsafe.Pointer(&driver)),
 	)
 	if r != 0 {
-		driver = 0
+		return 0
 	}
-	return desc, driver, nil
+	return driver
+}
+
+// FormatDriverVersion writes a driver's version as Windows shows it, such
+// as 32.0.15.6109; empty for zero, a version not told.
+func FormatDriverVersion(version uint64) string {
+	if version == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%d.%d.%d.%d", version>>48, version>>32&0xffff, version>>16&0xffff, version&0xffff)
+}
+
+// The flags of D3DKMT_ADAPTERTYPE that AdapterInfo.Type tells.
+const (
+	ADAPTERTYPE_RENDER_SUPPORTED  = 1 << 0
+	ADAPTERTYPE_SOFTWARE_DEVICE   = 1 << 2
+	ADAPTERTYPE_HYBRID_DISCRETE   = 1 << 4
+	ADAPTERTYPE_HYBRID_INTEGRATED = 1 << 5
+)
+
+// AdapterInfo is what an adapter tells of itself without a device made on
+// it: nothing of it loads its driver or wakes its GPU up.
+type AdapterInfo struct {
+	Desc DXGI_ADAPTER_DESC
+	// Driver is the version of its user mode driver, zero if it does not
+	// tell it.
+	Driver uint64
+	// Type is the kernel's D3DKMT_ADAPTERTYPE flags, ADAPTERTYPE_*; zero
+	// where the kernel does not tell them, before Windows 8. Of the two GPUs
+	// of a laptop, one is ADAPTERTYPE_HYBRID_INTEGRATED and the other
+	// ADAPTERTYPE_HYBRID_DISCRETE.
+	Type uint32
+}
+
+// Name is the adapter's description, such as "NVIDIA GeForce RTX 3050
+// Laptop GPU".
+func (i AdapterInfo) Name() string {
+	return windows.UTF16ToString(i.Desc.Description[:])
+}
+
+// IsSoftware reports whether the adapter draws on the CPU: Microsoft Basic
+// Render Driver, which is WARP.
+func (i AdapterInfo) IsSoftware() bool {
+	return i.Desc.VendorId == 0x1414 && i.Desc.DeviceId == 0x8c || i.Type&ADAPTERTYPE_SOFTWARE_DEVICE != 0
+}
+
+// CanRender reports whether the adapter can draw: not one that only
+// displays, such as an indirect display's, where the kernel tells it.
+func (i AdapterInfo) CanRender() bool {
+	return i.Type == 0 || i.Type&ADAPTERTYPE_RENDER_SUPPORTED != 0
+}
+
+// Info describes the adapter, without loading its driver.
+func (a *IDXGIAdapter) Info() (AdapterInfo, error) {
+	desc, err := a.GetDesc()
+	if err != nil {
+		return AdapterInfo{}, err
+	}
+	return AdapterInfo{Desc: desc, Driver: a.driverVersion(), Type: adapterType(desc)}, nil
+}
+
+var (
+	gdi32 = windows.NewLazySystemDLL("gdi32.dll")
+
+	_D3DKMTOpenAdapterFromLuid = gdi32.NewProc("D3DKMTOpenAdapterFromLuid")
+	_D3DKMTQueryAdapterInfo    = gdi32.NewProc("D3DKMTQueryAdapterInfo")
+	_D3DKMTCloseAdapter        = gdi32.NewProc("D3DKMTCloseAdapter")
+)
+
+// KMTQAITYPE_ADAPTERTYPE asks D3DKMTQueryAdapterInfo for D3DKMT_ADAPTERTYPE.
+const _KMTQAITYPE_ADAPTERTYPE = 15
+
+// adapterType asks the kernel for the D3DKMT_ADAPTERTYPE flags of the
+// adapter desc describes, zero where it cannot tell them.
+func adapterType(desc DXGI_ADAPTER_DESC) uint32 {
+	for _, p := range []*windows.LazyProc{_D3DKMTOpenAdapterFromLuid, _D3DKMTQueryAdapterInfo, _D3DKMTCloseAdapter} {
+		if p.Find() != nil {
+			return 0
+		}
+	}
+	open := struct {
+		luid    [2]uint32
+		adapter uint32
+	}{luid: [2]uint32{desc.AdapterLuid.LowPart, uint32(desc.AdapterLuid.HighPart)}}
+	if r, _, _ := _D3DKMTOpenAdapterFromLuid.Call(uintptr(unsafe.Pointer(&open))); r != 0 {
+		return 0
+	}
+	defer func() {
+		closing := struct{ adapter uint32 }{open.adapter}
+		_D3DKMTCloseAdapter.Call(uintptr(unsafe.Pointer(&closing)))
+	}()
+	var flags uint32
+	query := struct {
+		adapter uint32
+		typ     uint32
+		data    unsafe.Pointer
+		size    uint32
+	}{open.adapter, _KMTQAITYPE_ADAPTERTYPE, unsafe.Pointer(&flags), uint32(unsafe.Sizeof(flags))}
+	if r, _, _ := _D3DKMTQueryAdapterInfo.Call(uintptr(unsafe.Pointer(&query))); r != 0 {
+		return 0
+	}
+	return flags
+}
+
+var _CreateDXGIFactory1 = dxgi.NewProc("CreateDXGIFactory1")
+
+var IID_IDXGIFactory1 = GUID{0x770aae78, 0xf26f, 0x4dba, 0xa8, 0x29, 0x25, 0x3c, 0x83, 0xd1, 0xb3, 0x87}
+
+const DXGI_ERROR_NOT_FOUND = 0x887A0002
+
+// EnumAdapters lists the adapters of the system in DXGI's order, the first
+// being the one a device made without an adapter is made on. It loads no
+// driver. The caller releases each adapter.
+func EnumAdapters() ([]*IDXGIAdapter, error) {
+	if err := _CreateDXGIFactory1.Find(); err != nil {
+		return nil, err
+	}
+	var factory *IDXGIFactory
+	r, _, _ := _CreateDXGIFactory1.Call(
+		uintptr(unsafe.Pointer(&IID_IDXGIFactory1)),
+		uintptr(unsafe.Pointer(&factory)),
+	)
+	if r != 0 {
+		return nil, ErrorCode{Name: "CreateDXGIFactory1", Code: uint32(r)}
+	}
+	defer IUnknownRelease(unsafe.Pointer(factory), factory.Vtbl.Release)
+	var adapters []*IDXGIAdapter
+	for i := uintptr(0); ; i++ {
+		var adapter *IDXGIAdapter
+		r, _, _ := syscall.Syscall(
+			factory.Vtbl.EnumAdapters,
+			3,
+			uintptr(unsafe.Pointer(factory)),
+			i,
+			uintptr(unsafe.Pointer(&adapter)),
+		)
+		if uint32(r) == DXGI_ERROR_NOT_FOUND {
+			return adapters, nil
+		}
+		if r != 0 {
+			for _, a := range adapters {
+				IUnknownRelease(unsafe.Pointer(a), a.Vtbl.Release)
+			}
+			return nil, ErrorCode{Name: "IDXGIFactoryEnumAdapters", Code: uint32(r)}
+		}
+		adapters = append(adapters, adapter)
+	}
+}
+
+// CreateDeviceOnAdapter makes a device of the GPU of adapter, loading its
+// driver alone.
+func CreateDeviceOnAdapter(adapter *IDXGIAdapter, flags uint32) (*Device, *DeviceContext, uint32, error) {
+	var (
+		dev     *Device
+		ctx     *DeviceContext
+		featLvl uint32
+	)
+	r, _, _ := _D3D11CreateDevice.Call(
+		uintptr(unsafe.Pointer(adapter)),  // pAdapter
+		DRIVER_TYPE_UNKNOWN,               // driverType, as an adapter is given
+		0,                                 // Software
+		uintptr(flags),                    // Flags
+		0,                                 // pFeatureLevels
+		0,                                 // FeatureLevels
+		SDK_VERSION,                       // SDKVersion
+		uintptr(unsafe.Pointer(&dev)),     // ppDevice
+		uintptr(unsafe.Pointer(&featLvl)), // pFeatureLevel
+		uintptr(unsafe.Pointer(&ctx)),     // ppImmediateContext
+	)
+	if r != 0 {
+		return nil, nil, 0, ErrorCode{Name: "D3D11CreateDevice", Code: uint32(r)}
+	}
+	return dev, ctx, featLvl, nil
 }
 
 func IUnknownQueryInterface(obj unsafe.Pointer, queryInterfaceMethod uintptr, guid *GUID) (*IUnknown, error) {

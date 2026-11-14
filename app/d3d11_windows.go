@@ -24,6 +24,9 @@ type d3d11Context struct {
 
 	// warp is set for a device of WARP, the software rasterizer.
 	warp bool
+	// chosen is the adapter chosen (Graphics.D3D11) the device is of, zero
+	// for one of the default adapter or WARP.
+	chosen D3D11Adapter
 	// presented is set once a frame was presented with the device.
 	presented bool
 }
@@ -37,10 +40,15 @@ const debugDirectX = false
 // 11_0 and loses the device on the first Present
 // (DXGI_ERROR_DRIVER_INTERNAL_ERROR); and from the start with
 // GIO_D3D11_WARP=1, for a driver that draws wrong without failing.
+// WARP replaces the default adapter only: an adapter chosen
+// (Graphics.D3D11) is tried still, unless WARP was asked for (warpAsked).
 var useWARP atomic.Bool
 
+// warpAsked is GIO_D3D11_WARP=1: every device is WARP's.
+var warpAsked = os.Getenv("GIO_D3D11_WARP") == "1"
+
 func init() {
-	if os.Getenv("GIO_D3D11_WARP") == "1" {
+	if warpAsked {
 		useWARP.Store(true)
 	}
 }
@@ -50,6 +58,7 @@ func init() {
 func GPUFailed() bool { return useWARP.Load() }
 
 func init() {
+	listD3D11Adapters = d3d11Adapters
 	drivers = append(drivers, gpuAPI{
 		priority: 1,
 		initializer: func(w *window) (context, error) {
@@ -58,7 +67,19 @@ func init() {
 			if debugDirectX {
 				flags |= d3d11.CREATE_DEVICE_DEBUG
 			}
-			driver, warp := uint32(d3d11.DRIVER_TYPE_HARDWARE), useWARP.Load()
+			if !warpAsked {
+				if dev, ctx, want := createChosenD3D11Device(flags); dev != nil {
+					swchain, err := d3d11.CreateSwapChain(dev, hwnd)
+					if err == nil {
+						return &d3d11Context{win: w, dev: dev, ctx: ctx, swchain: swchain, chosen: want}, nil
+					}
+					d3d11.IUnknownRelease(unsafe.Pointer(ctx), ctx.Vtbl.Release)
+					d3d11.IUnknownRelease(unsafe.Pointer(dev), dev.Vtbl.Release)
+					failD3D11Adapter(want.VendorID, want.DeviceID)
+				}
+			}
+			warp := useWARP.Load()
+			driver := uint32(d3d11.DRIVER_TYPE_HARDWARE)
 			if warp {
 				driver = d3d11.DRIVER_TYPE_WARP
 			}
@@ -75,6 +96,71 @@ func init() {
 			return &d3d11Context{win: w, dev: dev, ctx: ctx, swchain: swchain, warp: warp}, nil
 		},
 	})
+}
+
+// createChosenD3D11Device makes a device of the adapter chosen
+// (Graphics.D3D11), with its driver alone loaded, and tells which. It is
+// nil where none is chosen, the one chosen is not among the adapters or has
+// failed to draw; where it cannot be made, the adapter is marked failed.
+func createChosenD3D11Device(flags uint32) (*d3d11.Device, *d3d11.DeviceContext, D3D11Adapter) {
+	want := CurrentGraphics().D3D11
+	if want.IsZero() || D3D11AdapterFailed() {
+		return nil, nil, want
+	}
+	adapters, err := d3d11.EnumAdapters()
+	if err != nil {
+		return nil, nil, want
+	}
+	defer func() {
+		for _, a := range adapters {
+			d3d11.IUnknownRelease(unsafe.Pointer(a), a.Vtbl.Release)
+		}
+	}()
+	for _, a := range adapters {
+		desc, err := a.GetDesc()
+		if err != nil || desc.VendorId != want.VendorID || desc.DeviceId != want.DeviceID {
+			continue
+		}
+		dev, ctx, _, err := d3d11.CreateDeviceOnAdapter(a, flags)
+		if err != nil {
+			failD3D11Adapter(want.VendorID, want.DeviceID)
+			return nil, nil, want
+		}
+		return dev, ctx, want
+	}
+	return nil, nil, want
+}
+
+// d3d11Adapters lists the adapters that can draw, without loading their
+// drivers (D3D11Adapters).
+func d3d11Adapters() ([]D3D11Adapter, error) {
+	adapters, err := d3d11.EnumAdapters()
+	if err != nil {
+		return nil, err
+	}
+	var list []D3D11Adapter
+	for _, a := range adapters {
+		info, err := a.Info()
+		d3d11.IUnknownRelease(unsafe.Pointer(a), a.Vtbl.Release)
+		if err != nil || info.IsSoftware() || !info.CanRender() {
+			continue
+		}
+		kind := VulkanDeviceOther
+		switch {
+		case info.Type&d3d11.ADAPTERTYPE_HYBRID_INTEGRATED != 0:
+			kind = VulkanDeviceIntegrated
+		case info.Type&d3d11.ADAPTERTYPE_HYBRID_DISCRETE != 0:
+			kind = VulkanDeviceDiscrete
+		}
+		list = append(list, D3D11Adapter{
+			VendorID: info.Desc.VendorId,
+			DeviceID: info.Desc.DeviceId,
+			Name:     info.Name(),
+			Kind:     kind,
+			Version:  d3d11.FormatDriverVersion(info.Driver),
+		})
+	}
+	return list, nil
 }
 
 func (c *d3d11Context) API() gpu.API {
@@ -95,11 +181,16 @@ func (c *d3d11Context) Present() error {
 	return err
 }
 
-// lost passes err on, and turns to WARP when it says that a device of the
-// GPU was lost before it presented anything: its driver cannot draw.
+// lost passes err on when it says that a device of the GPU was lost before
+// it presented anything, its driver cannot draw, turning to the default
+// adapter where it was the one chosen, else to WARP.
 func (c *d3d11Context) lost(err error) error {
 	if errors.Is(err, gpu.ErrDeviceLost) && !c.warp && !c.presented {
-		useWARP.Store(true)
+		if !c.chosen.IsZero() {
+			failD3D11Adapter(c.chosen.VendorID, c.chosen.DeviceID)
+		} else {
+			useWARP.Store(true)
+		}
 	}
 	return err
 }

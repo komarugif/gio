@@ -890,3 +890,29 @@ Run the focused check from the project root:
   Linux with a window drawn by OpenGL: reset to Vulkan, which cannot draw
   a window there and falls back to EGL, and back, the frames going on.
   Not checked with a window drawn by Vulkan.
+- `Graphics.D3D11`, `app.D3D11Adapters`, `app.D3D11AdapterChoice`
+  (`app/graphics.go`, `app/d3d11_windows.go`, `internal/d3d11`): the
+  Direct3D 11 adapter windows on Windows are drawn with, by its ids, for
+  the messenger to offer the GPUs of a laptop as it offers Vulkan's
+  devices on Wayland. Upstream made every device on the default adapter.
+  `D3D11Adapters` lists DXGI's adapters (`d3d11.EnumAdapters`, through
+  `CreateDXGIFactory1`), the default first, leaving out WARP and those
+  that only display; nothing of it loads a driver or wakes a GPU up: the
+  name and the driver's version are DXGI's, and the kind, integrated or
+  discrete, is the kernel's hybrid flags of the adapter
+  (`D3DKMTQueryAdapterInfo` with `KMTQAITYPE_ADAPTERTYPE`), other where it
+  has none, as on a desktop or before Windows 8. A window makes its device
+  on the adapter chosen (`d3d11.CreateDeviceOnAdapter`), which loads its
+  driver alone; where it is not found, the default adapter draws. Where
+  the device or its swap chain cannot be made, or it is lost before it
+  presented a frame, the adapter is marked failed, by its ids, and the
+  default draws until `SetGraphics` chooses another
+  (`app.D3D11AdapterFailed` tells it); a failure of the one chosen before,
+  told late, does not mark the one chosen now. WARP, turned to where the
+  default adapter cannot draw, replaces the default only: an adapter
+  chosen is tried still, unless `GIO_D3D11_WARP=1` asked for WARP.
+  `TestD3D11ChosenAdapter`, `TestD3D11AdapterFailedReset`. Checked on a
+  laptop with an AMD Radeon and an NVIDIA GeForce RTX 4060: each listed
+  with its kind, and a window drawn with either loads that GPU's 3D
+  engine alone, as the GPU Engine counters of the process tell; with the
+  AMD one, the NVIDIA one, which the screen is on, only copies the frames.
