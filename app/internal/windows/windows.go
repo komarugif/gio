@@ -704,7 +704,7 @@ func GetSystemDPI() int {
 		if err != nil {
 			return 96
 		}
-		defer ReleaseDC(screenDC)
+		defer ReleaseDC(0, screenDC)
 		return getDeviceCaps(screenDC, LOGPIXELSX)
 	}
 }
@@ -960,8 +960,8 @@ func RegisterClassEx(cls *WndClassEx) (uint16, error) {
 	return uint16(a), nil
 }
 
-func ReleaseDC(hdc syscall.Handle) {
-	_ReleaseDC.Call(uintptr(hdc))
+func ReleaseDC(hwnd, hdc syscall.Handle) {
+	_ReleaseDC.Call(uintptr(hwnd), uintptr(hdc))
 }
 
 func SendMessage(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) error {
