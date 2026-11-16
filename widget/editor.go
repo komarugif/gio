@@ -524,6 +524,12 @@ func (e *Editor) command(gtx layout.Context, k key.Event) (EditorEvent, bool) {
 			}
 			e.text.MoveWord(1*direction, selAct)
 		}
+		if k.Name == key.NameLeftArrow || k.Name == key.NameRightArrow {
+			// Moved already: the shortcuts below fall through to the
+			// arrows, which would move by a word again where Ctrl is
+			// also ModShortcutAlt, as everywhere but on Apple's.
+			return nil, false
+		}
 	}
 	if k.Modifiers.Contain(key.ModShortcut) {
 		switch k.Name {
@@ -564,7 +570,9 @@ func (e *Editor) command(gtx layout.Context, k key.Event) (EditorEvent, bool) {
 		case key.NameEnd:
 			e.text.MoveTextEnd(selAct)
 		}
-		return nil, false
+		// Fall through to processing by key name. This ensures that we correctly handle
+		// ModShortcutAlt key combinations on non-Apple platforms, where ModShortcut ==
+		// ModShortcutAlt.
 	}
 	switch k.Name {
 	case key.NameReturn, key.NameEnter:

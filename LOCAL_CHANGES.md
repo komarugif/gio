@@ -743,6 +743,16 @@ Run the focused check from the project root:
   take the left arrow there at all, the caret being at the start, so the
   selection stayed. With a selection, the editor takes the arrows at either
   end of the text. `TestArrowCollapsesSelection`.
+- `widget/editor.go` (`command`): Ctrl with the left or right arrow moves
+  the caret by one word, and returns. Upstream (`ab27d6c3`, then `a185e063`)
+  moves it by a word in the Ctrl branch and lets the shortcuts fall through
+  to the arrows, which move by a word again wherever Ctrl is also
+  `ModShortcutAlt`, as on Linux and Windows: in upstream's main of
+  16 December 2026 Ctrl+Left in "one two three" from the end puts the caret
+  at 4, not at 8. The fall-through is kept here, for Ctrl+Backspace and
+  Ctrl+Delete to delete a word (`TestEditorDeleteWordShortcut`); the arrows
+  are not let through it (`TestEditorCtrlArrowMovesOneWord`). Not reported
+  upstream.
 - `layout/list.go` (`List.init`): a list whose child panicked in an earlier
   frame starts again, instead of panicking with "unfinished child". The
   messenger drops a frame whose layout panicked and draws the next one, but

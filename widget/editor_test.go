@@ -1493,3 +1493,72 @@ func TestEditorSingleLineUpDown(t *testing.T) {
 		}
 	}
 }
+
+func TestEditorDeleteWordShortcut(t *testing.T) {
+	tShaper := text.NewShaper(text.NoSystemFonts(), text.WithCollection(gofont.Collection()))
+	for n, tst := range []struct {
+		pos  int
+		name key.Name
+		text string
+	}{
+		{17, key.NameDeleteBackward, "hello brave "},
+		{0, key.NameDeleteForward, " brave world"},
+	} {
+		tEditor := new(Editor)
+		tEditor.SetText("hello brave world")
+		tRouter := new(input.Router)
+		gtx := layout.Context{
+			Ops:         new(op.Ops),
+			Locale:      english,
+			Constraints: layout.Exact(image.Pt(100, 100)),
+			Source:      tRouter.Source(),
+		}
+		gtx.Execute(key.FocusCmd{Tag: tEditor})
+		tEditor.Layout(gtx, tShaper, font.Font{}, unit.Sp(10), op.CallOp{}, op.CallOp{})
+		tEditor.SetCaret(tst.pos, tst.pos)
+		tRouter.Queue(key.Event{Name: tst.name, Modifiers: key.ModShortcutAlt})
+		for {
+			if _, ok := tEditor.Update(gtx); !ok {
+				break
+			}
+		}
+		if got := tEditor.Text(); got != tst.text {
+			t.Errorf("TestEditorDeleteWordShortcut %d: Expected %q, got %q", n, tst.text, got)
+		}
+	}
+}
+
+// On platforms other than Apple's Ctrl is both ModCtrl and ModShortcutAlt,
+// and the arrow must move the caret by one word, not by one for each.
+func TestEditorCtrlArrowMovesOneWord(t *testing.T) {
+	tShaper := text.NewShaper(text.NoSystemFonts(), text.WithCollection(gofont.Collection()))
+	for n, tst := range []struct {
+		pos, want int
+		name      key.Name
+	}{
+		{13, 8, key.NameLeftArrow},
+		{0, 3, key.NameRightArrow},
+	} {
+		tEditor := &Editor{SingleLine: true}
+		tEditor.SetText("one two three")
+		tRouter := new(input.Router)
+		gtx := layout.Context{
+			Ops:         new(op.Ops),
+			Locale:      english,
+			Constraints: layout.Exact(image.Pt(500, 100)),
+			Source:      tRouter.Source(),
+		}
+		gtx.Execute(key.FocusCmd{Tag: tEditor})
+		tEditor.Layout(gtx, tShaper, font.Font{}, unit.Sp(10), op.CallOp{}, op.CallOp{})
+		tEditor.SetCaret(tst.pos, tst.pos)
+		tRouter.Queue(key.Event{Name: tst.name, Modifiers: key.ModCtrl})
+		for {
+			if _, ok := tEditor.Update(gtx); !ok {
+				break
+			}
+		}
+		if start, end := tEditor.Selection(); start != tst.want || end != tst.want {
+			t.Errorf("TestEditorCtrlArrowMovesOneWord %d: Expected %d, got (%d, %d)", n, tst.want, start, end)
+		}
+	}
+}
