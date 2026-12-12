@@ -191,11 +191,9 @@ type window struct {
 	decor      *C.struct_zxdg_toplevel_decoration_v1
 	effect     *C.struct_ext_background_effect_surface_v1
 	blurWanted bool // the BlurBehind option; config.BlurBehind is what was granted
-	// pendingSuspended is the suspended state of the last toplevel configure,
-	// applied by the surface configure that completes it.
-	pendingSuspended bool
-	ppdp, ppsp       float32
-	scroll           struct {
+	toplevel   wlToplevel
+	ppdp, ppsp float32
+	scroll     struct {
 		time  time.Duration
 		steps image.Point
 		dist  f32.Point
@@ -250,8 +248,7 @@ type window struct {
 	// size is the unscaled window size (unlike config.Size which is scaled).
 	size         image.Point
 	config       Config
-	wsize        image.Point // window config size before going fullscreen or maximized
-	inCompositor bool        // window is moving or being resized
+	inCompositor bool // window is moving or being resized
 
 	clipReads chan transfer.DataEvent
 	// dropReads bring the files of drags over the window.
@@ -627,12 +624,13 @@ func gio_onXdgSurfaceConfigure(data unsafe.Pointer, wmSurf *C.struct_xdg_surface
 	w.serial = serial
 	C.xdg_surface_ack_configure(wmSurf, serial)
 	w.configured = true
-	if w.pendingSuspended != w.config.Suspended {
-		w.config.Suspended = w.pendingSuspended
-		if !w.config.Suspended && w.config.Mode == Minimized {
-			// Minimized window got brought back up: it is no longer so.
-			w.config.Mode = Windowed
-		}
+	prev := w.config
+	if size := w.toplevel.apply(&w.config, w.size); size != w.size {
+		w.size = size
+		w.updateOpaqueRegion()
+	}
+	if prev.Mode != w.config.Mode || prev.Suspended != w.config.Suspended {
+		w.config.Size = w.size.Mul(w.scale)
 		w.ProcessEvent(ConfigEvent{Config: w.config})
 	}
 	if w.config.Suspended {
@@ -652,17 +650,18 @@ func gio_onToplevelClose(data unsafe.Pointer, topLvl *C.struct_xdg_toplevel) {
 //export gio_onToplevelConfigure
 func gio_onToplevelConfigure(data unsafe.Pointer, topLvl *C.struct_xdg_toplevel, width, height C.int32_t, states *C.struct_wl_array) {
 	w := callbackLoad(data).(*window)
-	if width != 0 && height != 0 {
-		w.size = image.Pt(int(width), int(height))
-		w.updateOpaqueRegion()
-	}
-	// The states take effect with the xdg_surface configure that follows.
-	w.pendingSuspended = false
+	var maximized, fullscreen, suspended bool
 	for _, state := range unsafe.Slice((*C.uint32_t)(states.data), uintptr(states.size)/unsafe.Sizeof(C.uint32_t(0))) {
-		if state == C.XDG_TOPLEVEL_STATE_SUSPENDED {
-			w.pendingSuspended = true
+		switch state {
+		case C.XDG_TOPLEVEL_STATE_MAXIMIZED:
+			maximized = true
+		case C.XDG_TOPLEVEL_STATE_FULLSCREEN:
+			fullscreen = true
+		case C.XDG_TOPLEVEL_STATE_SUSPENDED:
+			suspended = true
 		}
 	}
+	w.toplevel.stage(image.Pt(int(width), int(height)), maximized, fullscreen, suspended)
 }
 
 //export gio_onToplevelDecorationConfigure
@@ -740,7 +739,7 @@ func gio_onSurfaceEnter(data unsafe.Pointer, surf *C.struct_wl_surface, output *
 	w.updateOutputs()
 	if w.config.Mode == Minimized {
 		// Minimized window got brought back up: it is no longer so.
-		w.config.Mode = Windowed
+		w.config.Mode = w.toplevel.mode
 		w.ProcessEvent(ConfigEvent{Config: w.config})
 	}
 }
@@ -1194,47 +1193,40 @@ func (w *window) Configure(options []Option) {
 	oldSize := w.size
 	switch cnf.Mode {
 	case Fullscreen:
-		switch prev.Mode {
-		case Minimized, Fullscreen:
-		default:
-			w.config.Mode = Fullscreen
-			w.wsize = w.config.Size
+		if prev.Mode != Minimized && prev.Mode != Fullscreen {
 			C.xdg_toplevel_set_fullscreen(w.topLvl, nil)
 		}
 	case Minimized:
-		switch prev.Mode {
-		case Minimized, Fullscreen:
-		default:
+		if prev.Mode != Minimized && prev.Mode != Fullscreen {
 			w.config.Mode = Minimized
 			C.xdg_toplevel_set_minimized(w.topLvl)
 		}
 	case Maximized:
-		switch prev.Mode {
-		case Minimized, Fullscreen:
-		default:
-			w.config.Mode = Maximized
-			w.wsize = w.config.Size
+		if prev.Mode != Minimized && prev.Mode != Fullscreen && prev.Mode != Maximized {
 			C.xdg_toplevel_set_maximized(w.topLvl)
-			w.setTitle(prev, cnf)
 		}
+		w.setTitle(prev, cnf)
 	case Windowed:
+		// Keep reporting the compositor's mode until the matching configure.
+		// In particular a client may wait for Windowed before calling Size.
 		switch prev.Mode {
 		case Fullscreen:
-			w.config.Mode = Windowed
-			w.size = w.wsize.Div(w.scale)
 			C.xdg_toplevel_unset_fullscreen(w.topLvl)
+		case Maximized:
+			C.xdg_toplevel_unset_maximized(w.topLvl)
 		case Minimized:
 			w.config.Mode = Windowed
-		case Maximized:
-			w.config.Mode = Windowed
-			w.size = w.wsize.Div(w.scale)
-			C.xdg_toplevel_unset_maximized(w.topLvl)
 		}
 		w.setTitle(prev, cnf)
 		if prev.Size != cnf.Size {
-			w.config.Size = cnf.Size
-			w.config.Size.Y += int(w.decoHeight()) * w.scale
-			w.size = w.config.Size.Div(w.scale)
+			size := cnf.Size.Div(w.scale)
+			size.Y += w.decoHeight()
+			if prev.Mode == Maximized || prev.Mode == Fullscreen {
+				w.toplevel.requested = size
+			} else {
+				w.size = size
+				w.config.Size = size.Mul(w.scale)
+			}
 		}
 		w.config.MinSize = cnf.MinSize
 		w.config.MaxSize = cnf.MaxSize

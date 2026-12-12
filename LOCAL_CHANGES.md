@@ -78,6 +78,14 @@ The root go.mod selects this copy; the shared Go module cache is unchanged.
     24-bit visuals. That touches `internal/egl`, shared with Android, and is left
     out. The Vulkan fallback keeps opaque composite alpha; Wayland uses EGL first.
 
+- Wayland window modes (`app/os_wayland.go`, `app/wayland_config.go`):
+  apply the compositor's maximized, fullscreen and suspended state at
+  `xdg_surface.configure`. This includes changes from the system title bar.
+  Clients waiting for windowed mode can resize after KWin has restored the
+  borders and shadow. Keep the last normal size for a zero-size hint.
+  `TestWaylandServerMaximizeAndRestore` and `TestWaylandFullscreenOverMaximized`
+  exercise these transitions.
+
 - Client-initiated resize (`app/window.go`, `app/os_wayland.go`): refresh the
   rendering surface when the submitted frame size changes, even on an
   animation frame. On KDE Wayland a programmatic `app.Size` could leave the
