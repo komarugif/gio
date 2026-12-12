@@ -76,7 +76,10 @@ func NewContext(disp NativeDisplayType) (*Context, error) {
 	if err := loadEGL(); err != nil {
 		return nil, err
 	}
-	eglDisp := eglGetDisplay(disp)
+	return newContext(eglGetDisplay(disp))
+}
+
+func newContext(eglDisp _EGLDisplay) (*Context, error) {
 	// eglGetDisplay can return EGL_NO_DISPLAY yet no error
 	// (EGL_SUCCESS), in which case a default EGL display might be
 	// available.
