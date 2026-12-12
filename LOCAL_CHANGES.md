@@ -181,6 +181,35 @@ The root go.mod selects this copy; the shared Go module cache is unchanged.
     `TestPathReuse` and `TestStrokedRect` fail on llvmpipe with upstream v0.10.2
     as well.
 
+- Masks of opacity (`paint.PushMask`), for the messenger's edges that fade out
+  (the music player's running title, the wallet card emerging from its pill),
+  which were drawn as strips, each a layer of its own opacity: steps showed,
+  and the content was drawn again for every strip.
+  - `internal/ops/ops.go`, `op/paint/paint.go`: `TypePushMask`/`TypePopMask`
+    (added after the last op type, so none is renumbered) and a `MaskStack`.
+    The paint operations between them multiply what the innermost layer drew
+    so far by the alpha of their brush, where they paint; a linear gradient
+    fades the layer smoothly. Only color and linear gradient brushes mask;
+    image brushes, and masks outside any layer, are ignored. A layer pushed
+    inside a mask is content of the masked layer.
+  - `gpu/gpu.go`, `gpu/path.go`: a mask operation is an ordinary blit or cover
+    of the existing shaders, drawn with the blend `Zero, OneMinusSrcAlpha` and
+    one minus the brush's alpha, so that a pixel covered by c with alpha a
+    keeps c*a + (1-c) of itself: outside a clip path's shape, inside its bounds,
+    the layer stays as it was. No shaders were added (the shaders are compiled
+    ahead in `gioui.org/shader`, DXBC included), and every backend already had
+    these blend factors. The four pipelines of masks (blit and cover, for
+    colors and gradients, in the layers' format only) are made the first time a
+    frame masks. A mask is cut to its layer's bounds so far and never extends
+    the layer; a popped layer extends its parent at once (as `packLayers` does
+    later), so that a mask covers what nested layers drew. `createColorPrograms`
+    makes its pipelines with `newColorPipeline`, shared with the masks.
+  - Tests: `gpu/internal/rendertest` `TestMask` (with `refs/TestMask.png`):
+    the fade is smooth in linear light, a clip path's corners are kept, what is
+    drawn after the mask and a mask outside a layer are left alone. Run on
+    llvmpipe through EGL (OpenGL ES) and through Vulkan (lavapipe); D3D11 and
+    Metal not run.
+
 - A new X11 window is set up completely before it is published
   (`app/os_x11.go`, `app/window.go`). `Run` runs on the caller's goroutine
   (see above), so `Window.Option` from another goroutine, such as setting a
