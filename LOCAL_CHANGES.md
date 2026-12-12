@@ -679,3 +679,12 @@ Run the focused check from the project root:
   would be at another (`internal/messenger/ui/row_profile.go`), and a Latin
   letter on a line with an emoji told the emoji's height in `Ascent`.
   Upstream has the line's alone.
+- `internal/egl/egl_unix.go` (`NewX11Context`), `app/egl_x11.go`: the X11
+  window gets its EGL display with `eglGetPlatformDisplayEXT(EGL_PLATFORM_X11_EXT,
+  …)` where the library has `EGL_EXT_platform_x11`, and with `eglGetDisplay`
+  where it has not. Plain `eglGetDisplay` leaves the platform to be guessed:
+  Mesa recognizes a `wl_display` or a `gbm_device`, never an Xlib `Display`,
+  and takes the platform it was built to prefer. Where that is Wayland (Mesa
+  25.3 of KDE neon), `eglInitialize` reads the `Display` as a `wl_display`
+  and crashes, in a Wayland session or not, and with `-tags nowayland` too;
+  only `EGL_PLATFORM=x11` saved it. Upstream calls `eglGetDisplay`.
