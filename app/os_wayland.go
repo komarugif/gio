@@ -1191,12 +1191,7 @@ func (w *window) Configure(options []Option) {
 	if cnf.icon != nil {
 		w.setIcon(cnf.icon)
 	}
-	if cnf.Transparent != prev.Transparent || cnf.BlurBehind != w.blurWanted {
-		w.config.Transparent, w.blurWanted = cnf.Transparent, cnf.BlurBehind
-		// Applied with the next frame, which a changed config asks for.
-		w.updateOpaqueRegion()
-	}
-
+	oldSize := w.size
 	switch cnf.Mode {
 	case Fullscreen:
 		switch prev.Mode {
@@ -1244,6 +1239,12 @@ func (w *window) Configure(options []Option) {
 		w.config.MinSize = cnf.MinSize
 		w.config.MaxSize = cnf.MaxSize
 		w.setWindowConstraints()
+	}
+	// The opaque and blur regions are in surface coordinates. Apply
+	// them after resolving the requested size, even without a configure.
+	if oldSize != w.size || cnf.Transparent != prev.Transparent || cnf.BlurBehind != w.blurWanted {
+		w.config.Transparent, w.blurWanted = cnf.Transparent, cnf.BlurBehind
+		w.updateOpaqueRegion()
 	}
 	w.ProcessEvent(ConfigEvent{Config: w.config})
 }

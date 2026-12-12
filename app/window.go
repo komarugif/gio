@@ -48,8 +48,9 @@ type Window struct {
 	initialOpts    []Option
 	initialActions []system.Action
 
-	ctx context
-	gpu gpu.GPU
+	ctx         context
+	gpu         gpu.GPU
+	surfaceSize image.Point // Frame size at the last successful context refresh.
 	// timer tracks the delayed invalidate goroutine.
 	timer struct {
 		// quit is shuts down the goroutine.
@@ -181,7 +182,10 @@ func (w *Window) validateAndProcess(size image.Point, sync bool, frame *op.Ops, 
 				sync = true
 			}
 		}
-		if sync && w.ctx != nil {
+		// A client resize can arrive on an ordinary animation frame. In
+		// particular Wayland need not send a configure for an app.Size.
+		// Compare with the refreshed surface, since frames can be coalesced.
+		if w.ctx != nil && (sync || w.surfaceSize != size) {
 			if err := w.ctx.Refresh(); err != nil {
 				if errors.Is(err, errOutOfDate) {
 					// Surface couldn't be created for transient reasons. Skip
@@ -194,6 +198,7 @@ func (w *Window) validateAndProcess(size image.Point, sync bool, frame *op.Ops, 
 				}
 				return err
 			}
+			w.surfaceSize = size
 		}
 		if w.ctx != nil {
 			if err := w.ctx.Lock(); err != nil {
@@ -561,6 +566,7 @@ func (w *Window) destroyGPU() {
 	if w.ctx != nil {
 		w.ctx.Release()
 		w.ctx = nil
+		w.surfaceSize = image.Point{}
 	}
 }
 

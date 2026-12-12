@@ -78,6 +78,13 @@ The root go.mod selects this copy; the shared Go module cache is unchanged.
     24-bit visuals. That touches `internal/egl`, shared with Android, and is left
     out. The Vulkan fallback keeps opaque composite alpha; Wayland uses EGL first.
 
+- Client-initiated resize (`app/window.go`, `app/os_wayland.go`): refresh the
+  rendering surface when the submitted frame size changes, even on an
+  animation frame. On KDE Wayland a programmatic `app.Size` could leave the
+  previous EGL buffer around the smaller content. Update the opaque and blur
+  regions for the new surface size as well. `TestResizeOnAnimationFrame`
+  covers resizing without a compositor sync.
+
 - Hidden Wayland windows (`app/os_wayland.go`, `app/os_wayland.c`,
   `app/wayland_xdg_shell.{c,h}`): `xdg_wm_base` is bound at version 6 at most,
   instead of 1, so that the compositor reports a toplevel it no longer presents,
