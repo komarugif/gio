@@ -759,3 +759,8 @@ Run the focused check from the project root:
   node, then dropped the children of every other: an overlay's buttons
   (the profile's wallet card) took clicks but were not in the tree.
   `TestSemanticsSurviveHandlersWithoutGestures`.
+
+- `widget/editor.go`: `Editor.Label` names the editor to accessibility
+  (`semantic.LabelOp` beside its `semantic.Editor`). The editor pushes
+  its own area in `Layout`, so nothing outside could name it; the
+  messenger sets it to the field's hint or title. `TestEditorLabel`.

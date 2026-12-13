@@ -23,6 +23,7 @@ import (
 	"gioui.org/io/input"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
+	"gioui.org/io/semantic"
 	"gioui.org/io/system"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -1435,4 +1436,29 @@ func textWidth(e *Editor, lineNum, colStart, colEnd int) float32 {
 func textBaseline(e *Editor, lineNum int) float32 {
 	start := e.text.closestToLineCol(lineNum, 0)
 	return float32(start.y)
+}
+
+// An editor's area is its own, so its Label is what names it to
+// accessibility.
+func TestEditorLabel(t *testing.T) {
+	e := &Editor{Label: "Message"}
+	var r input.Router
+	gtx := layout.Context{
+		Ops:         new(op.Ops),
+		Constraints: layout.Exact(image.Pt(100, 100)),
+		Locale:      english,
+		Source:      r.Source(),
+	}
+	cache := text.NewShaper(text.NoSystemFonts(), text.WithCollection(gofont.Collection()))
+	e.Layout(gtx, cache, font.Font{}, unit.Sp(10), op.CallOp{}, op.CallOp{})
+	r.Frame(gtx.Ops)
+	for _, n := range r.AppendSemantics(nil) {
+		if n.Desc.Class == semantic.Editor {
+			if n.Desc.Label != "Message" {
+				t.Fatalf("the editor is labeled %q", n.Desc.Label)
+			}
+			return
+		}
+	}
+	t.Fatal("no editor in the semantic tree")
 }
