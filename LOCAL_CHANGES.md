@@ -786,3 +786,19 @@ Run the focused check from the project root:
   - Widgets that take scroll events as pixels (`gesture.Scroll`, the
     `layout.List` and the editor that use it) scroll 120 pixels a notch on
     X11 and Wayland now, not 20 and 150.
+
+- `io/input/pointer.go` (`pointerQueue.Frame`): a handler's gestures are
+  added to what its area declares, instead of deciding it. The area's
+  semantic validity was set to "has a click or scroll gesture", so a
+  handler that takes neither — keys only (an overlay's `event.Op` for its
+  focus), or only Enter and Leave (a tooltip's) — took away the label
+  and class the area declared. On the root area it took away the root's
+  own node, and `AppendSemantics`, which expands only the first top-level
+  node, then dropped the children of every other: an overlay's buttons
+  (the profile's wallet card) took clicks but were not in the tree.
+  `TestSemanticsSurviveHandlersWithoutGestures`.
+
+- `widget/editor.go`: `Editor.Label` names the editor to accessibility
+  (`semantic.LabelOp` beside its `semantic.Editor`). The editor pushes
+  its own area in `Layout`, so nothing outside could name it; the
+  messenger sets it to the field's hint or title. `TestEditorLabel`.

@@ -628,7 +628,12 @@ func (q *pointerQueue) Frame(handlers map[event.Tag]*handler, state pointerState
 			if h.filter.pointer.kinds&pointer.Scroll != 0 {
 				area.semantic.content.gestures |= ScrollGesture
 			}
-			area.semantic.valid = area.semantic.content.gestures != 0
+			// A handler adds its gestures to whatever the area already
+			// declares: a label, a class or the root's own validity must
+			// survive a handler that only takes keys or Enter/Leave.
+			if area.semantic.content.gestures != 0 {
+				area.semantic.valid = true
+			}
 		}
 	}
 	var evts []taggedEvent
