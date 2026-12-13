@@ -395,9 +395,10 @@ Run the focused check from the project root:
   can glide by a notch and follow the fingers at once
   (`gio-mw/widget/scroll`). Upstream Gio has no such field; `gio-mw` reads
   it, and so builds with this fork only.
-  - `app/os_wayland.go`: set when the frame had `wl_pointer.axis_discrete`
-    steps, which only a wheel sends; a touchpad (`axis` alone) and the fling
-    Gio makes after `axis_stop` leave it unset.
+  - `app/os_wayland.go`: set when the frame had a wheel's notches,
+    `wl_pointer.axis_value120` (`wl_seat` 8) or `axis_discrete` (before),
+    which only a wheel sends; a touchpad (`axis` alone) and the fling Gio
+    makes after `axis_stop` leave it unset.
   - `app/os_x11.go`, `app/os_x11_xi2.go`: set for the buttons 4 to 7 and for
     the smooth scrolling of a device that is no touchpad, unset for a
     touchpad's (XInput 2, below). Without XInput 2 the core protocol tells
@@ -423,8 +424,8 @@ Run the focused check from the project root:
   the stick is let go, with nothing like a touchpad's kinetic scrolling.
   - `app/os_wayland.go`: set when the frame's `wl_pointer.axis_source` is
     `continuous`, which libinput reports for a trackpoint's scrolling and a
-    mouse's with a button held, and for the fling Gio makes after it. The
-    source was ignored before.
+    mouse's with a button held. The source was ignored before. Gio makes no
+    fling after it (below, "A wheel's notch is 120").
   - Other platforms leave it unset. On X11, XInput 2 tells no source of
     smooth scrolling.
 
@@ -450,8 +451,8 @@ Run the focused check from the project root:
     pointer events, so it takes its buttons and moves from XInput 2 too,
     through the same code (`pointerButton`). A motion's scroll valuators,
     running totals, scroll by their change from the last value, in units of
-    the valuator's increment, 20 of Gio's scroll units each, a notch's two
-    core button events of 10: a wheel scrolls as far as before. The buttons
+    the valuator's increment, 120 of Gio's scroll units each, a notch's two
+    core button events of 60: a wheel scrolls as far either way. The buttons
     4 to 7 the server emulates from them (`XIPointerEmulated`) are skipped;
     other emulated buttons, a touchscreen's, are not. The last values are
     forgotten when the pointer enters, as it scrolled elsewhere meanwhile,
@@ -748,3 +749,40 @@ Run the focused check from the project root:
   wayland-scanner 1.26 from `staging/cursor-shape/cursor-shape-v1.xml`, and
   `stable/tablet/tablet-v2.xml` for the tablet tool's interface it names,
   of wayland-protocols' main of 2026-12-13.
+
+- A wheel's notch is 120 in scroll events on X11 and Wayland, as on Windows
+  (`WHEEL_DELTA`) and now Haiku, so that a notch scrolls as far in a window
+  of Wayland and one of XWayland; before, it was 150 on KDE Plasma's Wayland
+  and 100 on Weston's and GNOME's, and 20 on X11 (`gio-mw/widget/scroll`
+  scaled X11's by 5). Measured live on KDE Plasma 6 against Chrome, which
+  scrolls a notch by 120 Dp in both (`docs/SCROLLING.md` in KomaruGram).
+  - `app/os_wayland.go`, `app/os_wayland.c`: `wl_seat` is bound at version
+    8 where the compositor offers it and libwayland's headers know of
+    `axis_value120` (1.21 and later; 5 otherwise, as before). A wheel's
+    scrolling is its `axis_value120`, 120 a notch, or its `axis_discrete`
+    steps, 120 each, and not the axis value the compositor sends with it,
+    its own step (15 on KDE Plasma, 10 on Weston and GNOME): Chromium and Qt
+    scroll by the notches too. A high-resolution wheel's fractions of a
+    notch come as such, and `Wheel` is set for them: at version 5 KWin sent
+    them as axis values without steps, which scrolled as a touchpad, and
+    four quarters of a notch scrolled 70 pixels instead of 150.
+  - `app/os_wayland.go`: a touchpad's and a trackpoint's axis values, in
+    the surface's units, are multiplied by the buffer's scale, as the
+    pointer's position is, and as macOS's are: lists work in the window's
+    pixels. Not checked at a scale other than 1.
+  - `app/os_wayland.go`: no fling after a trackpoint's scrolling
+    (`continuous`), which stops when the stick is let go, as in Chromium,
+    and as under XWayland, which tells no stop. Measured with a pointing
+    stick made through uinput, scrolling by its middle button: 900 pixels
+    in the window of Wayland, 864 in XWayland's, Chrome 900 and 863; with
+    the fling it was 1656.
+  - `app/os_x11.go`: the buttons 4 to 7 scroll 60 for a press and 60 for a
+    release, 120 a notch; 6 and 7 scrolled twice as far as 4 and 5 before.
+    `app/xi2scroll.go`: `xi2ScrollUnit`, a unit of XInput 2's smooth
+    scrolling, is 120.
+  - `app/os_haiku.go`: a notch is 120, not 100. Not checked on Haiku.
+  - `app/internal/xkb/xkb_unix.go`: the keymap is mapped private, as
+    `wl_seat` 7 requires; a shared mapping may fail there.
+  - Widgets that take scroll events as pixels (`gesture.Scroll`, the
+    `layout.List` and the editor that use it) scroll 120 pixels a notch on
+    X11 and Wayland now, not 20 and 150.

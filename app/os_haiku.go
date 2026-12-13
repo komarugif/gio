@@ -435,9 +435,9 @@ func (w *haikuWindow) handle(ev *C.gh_event) (redraw, done bool) {
 		})
 	case C.GH_EV_WHEEL:
 		w.modifiers = haikuModifiers(uint32(ev.modifiers))
-		// Haiku tells a wheel's notch as 1; it scrolls 100 pixels, as a
-		// notch does on Wayland and Windows (scroll.NotchPixels in gio-mw).
-		const notchPixels = 100
+		// Haiku tells a wheel's notch as 1; it is 120, as a notch is on
+		// X11, Wayland and Windows (scroll.NotchPixels in gio-mw).
+		const notchPixels = 120
 		w.ProcessEvent(pointer.Event{
 			Kind:      pointer.Scroll,
 			Source:    pointer.Mouse,

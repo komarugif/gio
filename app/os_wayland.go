@@ -87,6 +87,15 @@ import (
 #include "wayland_background_effect.h"
 #include "wayland_cursor_shape.h"
 
+// GIO_SEAT_VERSION is the version of wl_seat bound: 8, for the
+// axis_value120 of high-resolution wheels, where libwayland's headers
+// know of it (1.21 and later), else 5.
+#ifdef WL_POINTER_AXIS_VALUE120_SINCE_VERSION
+#define GIO_SEAT_VERSION 8
+#else
+#define GIO_SEAT_VERSION 5
+#endif
+
 extern const struct wl_registry_listener gio_registry_listener;
 extern const struct ext_background_effect_manager_v1_listener gio_background_effect_manager_listener;
 extern const struct wl_surface_listener gio_surface_listener;
@@ -211,7 +220,10 @@ type window struct {
 	scroll     struct {
 		time  time.Duration
 		steps image.Point
-		dist  f32.Point
+		// v120 is a wheel's scrolling of the frame in 120ths of a notch,
+		// from wl_seat 8 (axis_value120), which replaces steps there.
+		v120 image.Point
+		dist f32.Point
 		// continuous is set when the axis source of the frame is
 		// continuous: a trackpoint's scrolling, say.
 		continuous bool
@@ -800,7 +812,7 @@ func gio_onRegistryGlobal(data unsafe.Pointer, reg *C.struct_wl_registry, name C
 		if d.seat != nil {
 			break
 		}
-		s := (*C.struct_wl_seat)(C.wl_registry_bind(reg, name, &C.wl_seat_interface, 5))
+		s := (*C.struct_wl_seat)(C.wl_registry_bind(reg, name, &C.wl_seat_interface, max(5, min(version, C.GIO_SEAT_VERSION))))
 		if s == nil {
 			// No support for v5 protocol.
 			break
@@ -1119,12 +1131,19 @@ func gio_onPointerFrame(data unsafe.Pointer, p *C.struct_wl_pointer) {
 }
 
 // flushFling starts the fling after a touchpad's scrolling, once the
-// compositor told it ended; it tells whether one started.
+// compositor told it ended; it tells whether one started. A trackpoint's
+// scrolling, continuous, stops when the stick is let go, with no fling,
+// as in Chromium, and as under XWayland, which tells no stop.
 func (w *window) flushFling() bool {
 	if !w.fling.start {
 		return false
 	}
 	w.fling.start = false
+	if w.fling.continuous {
+		w.fling.xExtrapolation = fling.Extrapolation{}
+		w.fling.yExtrapolation = fling.Extrapolation{}
+		return false
+	}
 	estx, esty := w.fling.xExtrapolation.Estimate(), w.fling.yExtrapolation.Estimate()
 	w.fling.xExtrapolation = fling.Extrapolation{}
 	w.fling.yExtrapolation = fling.Extrapolation{}
@@ -1154,6 +1173,27 @@ func gio_onPointerAxisStop(data unsafe.Pointer, p *C.struct_wl_pointer, t, axis 
 	s := callbackLoad(data).(*wlSeat)
 	w := s.pointerFocus
 	w.fling.start = true
+}
+
+//export gio_onPointerAxisValue120
+func gio_onPointerAxisValue120(data unsafe.Pointer, p *C.struct_wl_pointer, axis C.uint32_t, value120 C.int32_t) {
+	s := callbackLoad(data).(*wlSeat)
+	w := s.pointerFocus
+	if w == nil {
+		return
+	}
+	w.resetFling()
+	switch axis {
+	case C.WL_POINTER_AXIS_HORIZONTAL_SCROLL:
+		w.scroll.v120.X += int(value120)
+	case C.WL_POINTER_AXIS_VERTICAL_SCROLL:
+		// horizontal scroll if shift + mousewheel(up/down) pressed.
+		if w.disp.xkb.Modifiers() == key.ModShift {
+			w.scroll.v120.X += int(value120)
+		} else {
+			w.scroll.v120.Y += int(value120)
+		}
+	}
 }
 
 //export gio_onPointerAxisDiscrete
@@ -1975,27 +2015,26 @@ func (w *window) flushScroll() {
 		dist := float32(w.fling.anim.Tick(time.Now()))
 		fling = w.fling.dir.Mul(dist)
 	}
-	// The Wayland reported scroll distance for
-	// discrete scroll axes is only 10 pixels, where
-	// 100 seems more appropriate.
-	const discreteScale = 10
-	if w.scroll.steps.X != 0 {
-		w.scroll.dist.X *= discreteScale
-	}
-	if w.scroll.steps.Y != 0 {
-		w.scroll.dist.Y *= discreteScale
-	}
+	// Only a wheel sends notches, in 120ths (axis_value120) or whole
+	// (axis_discrete, before wl_seat 8); a touchpad and the fling send
+	// none.
+	wheel := w.scroll.steps != (image.Point{}) || w.scroll.v120 != (image.Point{})
+	// A wheel's notch is wheelNotch, as on X11 and Windows (WHEEL_DELTA),
+	// whatever the axis value the compositor sends with it: its step, 10 on
+	// Weston and GNOME and 15 on KDE Plasma. Chromium and Qt scroll by the
+	// notches too. A touchpad's and a trackpoint's axis values are in the
+	// surface's units, as the pointer's position, and are scaled as it is.
+	w.scroll.dist.X = w.axisDistance(w.scroll.dist.X, w.scroll.v120.X, w.scroll.steps.X)
+	w.scroll.dist.Y = w.axisDistance(w.scroll.dist.Y, w.scroll.v120.Y, w.scroll.steps.Y)
 	total := w.scroll.dist.Add(fling)
 	if total == (f32.Point{}) {
+		w.scroll.steps, w.scroll.v120 = image.Point{}, image.Point{}
 		return
 	}
-	if w.scroll.steps == (image.Point{}) {
+	if !wheel {
 		w.fling.xExtrapolation.SampleDelta(w.scroll.time, -w.scroll.dist.X)
 		w.fling.yExtrapolation.SampleDelta(w.scroll.time, -w.scroll.dist.Y)
 	}
-	// Only a wheel sends discrete steps; a touchpad and the fling send
-	// none.
-	wheel := w.scroll.steps != (image.Point{})
 	continuous := w.scroll.continuous
 	if w.scroll.dist == (f32.Point{}) {
 		// The fling alone: it is of the scrolling it carries on.
@@ -2007,6 +2046,7 @@ func (w *window) flushScroll() {
 	// re-process the scroll distance.
 	w.scroll.dist = f32.Point{}
 	w.scroll.steps = image.Point{}
+	w.scroll.v120 = image.Point{}
 	w.ProcessEvent(pointer.Event{
 		Kind:       pointer.Scroll,
 		Source:     pointer.Mouse,
@@ -2018,6 +2058,23 @@ func (w *window) flushScroll() {
 		Time:       w.scroll.time,
 		Modifiers:  w.disp.xkb.Modifiers(),
 	})
+}
+
+// wheelNotch is a wheel's notch in scroll events.
+const wheelNotch = 120
+
+// axisDistance is the scrolling of an axis in a frame: dist, the sum of
+// the axis values, and the notches of a wheel in 120ths (v120) or whole
+// (steps).
+func (w *window) axisDistance(dist float32, v120, steps int) float32 {
+	switch {
+	case v120 != 0:
+		return float32(v120) * wheelNotch / 120
+	case steps != 0:
+		return float32(steps) * wheelNotch
+	default:
+		return dist * float32(w.scale)
+	}
 }
 
 func (w *window) onPointerMotion(x, y C.wl_fixed_t, t C.uint32_t) {
