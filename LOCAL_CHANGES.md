@@ -748,3 +748,14 @@ Run the focused check from the project root:
   wayland-scanner 1.26 from `staging/cursor-shape/cursor-shape-v1.xml`, and
   `stable/tablet/tablet-v2.xml` for the tablet tool's interface it names,
   of wayland-protocols' main of 2026-12-13.
+
+- `io/input/pointer.go` (`pointerQueue.Frame`): a handler's gestures are
+  added to what its area declares, instead of deciding it. The area's
+  semantic validity was set to "has a click or scroll gesture", so a
+  handler that takes neither — keys only (an overlay's `event.Op` for its
+  focus), or only Enter and Leave (a tooltip's) — took away the label
+  and class the area declared. On the root area it took away the root's
+  own node, and `AppendSemantics`, which expands only the first top-level
+  node, then dropped the children of every other: an overlay's buttons
+  (the profile's wallet card) took clicks but were not in the tree.
+  `TestSemanticsSurviveHandlersWithoutGestures`.
