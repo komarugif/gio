@@ -15,8 +15,56 @@ package egl
 
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
+
+static EGLDisplay gio_eglGetPlatformDisplayEXT(EGLenum platform, void *native) {
+	PFNEGLGETPLATFORMDISPLAYEXTPROC f = (PFNEGLGETPLATFORMDISPLAYEXTPROC)eglGetProcAddress("eglGetPlatformDisplayEXT");
+	if (f == NULL) {
+		return EGL_NO_DISPLAY;
+	}
+	return f(platform, native, NULL);
+}
 */
 import "C"
+
+import (
+	"strings"
+	"unsafe"
+)
+
+const _EGL_PLATFORM_X11_EXT = 0x31D5
+
+// NewX11Context is NewContext for an Xlib Display.
+//
+// It asks for the display of the X11 platform by name, through
+// eglGetPlatformDisplayEXT, where plain eglGetDisplay leaves the EGL
+// library to guess the platform of the native display. Mesa cannot
+// recognize an Xlib Display and falls back to the platform it was built
+// to prefer: where that is Wayland, eglInitialize treats the Display as
+// a wl_display and crashes. Without EGL_EXT_platform_x11 it falls back
+// to eglGetDisplay.
+func NewX11Context(disp NativeDisplayType) (*Context, error) {
+	if eglDisp := eglGetPlatformDisplay(_EGL_PLATFORM_X11_EXT, "EGL_EXT_platform_x11", disp); eglDisp != nilEGLDisplay {
+		return newContext(eglDisp)
+	}
+	return NewContext(disp)
+}
+
+// eglGetPlatformDisplay returns the display of platform for native, or
+// EGL_NO_DISPLAY if the EGL library lacks EGL_EXT_platform_base or ext.
+func eglGetPlatformDisplay(platform C.EGLenum, ext string, native NativeDisplayType) _EGLDisplay {
+	// Client extensions, queried without a display; NULL (and
+	// EGL_BAD_DISPLAY) where EGL_EXT_client_extensions is missing.
+	cexts := C.eglQueryString(C.EGLDisplay(nilEGLDisplay), _EGL_EXTENSIONS)
+	if cexts == nil {
+		eglGetError()
+		return nilEGLDisplay
+	}
+	exts := strings.Split(C.GoString(cexts), " ")
+	if !hasExtension(exts, "EGL_EXT_platform_base") || !hasExtension(exts, ext) {
+		return nilEGLDisplay
+	}
+	return C.gio_eglGetPlatformDisplayEXT(platform, unsafe.Pointer(native))
+}
 
 type (
 	_EGLint           = C.EGLint

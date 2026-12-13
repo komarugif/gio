@@ -79,6 +79,8 @@ type drawOps struct {
 	transStack   []f32.Affine2D
 	layers       []opacityLayer
 	opacityStack []int
+	// masks counts the open masks of paint.PushMask in the innermost layer.
+	masks int
 	// vertCache holds the vertices of the paths built in the frame, and
 	// is the frame's shared buffer of paths; prevVertCache is the one of
 	// the frame before.
@@ -114,6 +116,9 @@ type opacityLayer struct {
 	// depth of the opacity stack. Layers of equal depth are
 	// independent and may be packed into one atlas.
 	depth int
+	// masks is drawOps.masks of the parent, restored where the layer is
+	// popped: the masks of a layer do not reach the layers inside it.
+	masks int
 	// opStart and opEnd denote the range of drawOps.imageOps
 	// that belong to the layer.
 	opStart, opEnd int
@@ -194,6 +199,9 @@ type opKey struct {
 type material struct {
 	material materialType
 	opaque   bool
+	// mask marks an operation of paint.PushMask, which multiplies its
+	// layer by its alpha; its colors hold one minus that alpha.
+	mask bool
 	// For materialTypeColor.
 	color f32color.RGBA
 	// For materialTypeLinearGradient.
@@ -291,6 +299,7 @@ type blitter struct {
 	texUniforms            *blitTexUniforms
 	linearGradientUniforms *blitLinearGradientUniforms
 	quadVerts              driver.Buffer
+	mask                   maskPipelines
 }
 
 type blitColUniforms struct {
@@ -631,22 +640,23 @@ func newBlitter(ctx driver.Device) *blitter {
 	b.colUniforms = new(blitColUniforms)
 	b.texUniforms = new(blitTexUniforms)
 	b.linearGradientUniforms = new(blitLinearGradientUniforms)
-	pipelines, err := createColorPrograms(ctx, gio.Shader_blit_vert, gio.Shader_blit_frag,
-		[...][]byte{
-			byteslice.View(b.colUniforms),
-			byteslice.View(b.linearGradientUniforms),
-			byteslice.View(b.texUniforms),
-		},
-	)
+	uniforms := [...][]byte{
+		byteslice.View(b.colUniforms),
+		byteslice.View(b.linearGradientUniforms),
+		byteslice.View(b.texUniforms),
+	}
+	pipelines, err := createColorPrograms(ctx, gio.Shader_blit_vert, gio.Shader_blit_frag, uniforms)
 	if err != nil {
 		panic(err)
 	}
 	b.pipelines = pipelines
+	b.mask = maskPipelines{vsSrc: gio.Shader_blit_vert, fsSrc: gio.Shader_blit_frag, uniforms: uniforms}
 	return b
 }
 
 func (b *blitter) release() {
 	b.quadVerts.Release()
+	b.mask.release()
 	for _, p := range b.pipelines {
 		for _, p := range p {
 			p.Release()
@@ -670,90 +680,96 @@ func createColorPrograms(b driver.Device, vsSrc shader.Sources, fsSrc [3]shader.
 		SrcFactor: driver.BlendFactorOne,
 		DstFactor: driver.BlendFactorOneMinusSrcAlpha,
 	}
-	layout := driver.VertexLayout{
-		Inputs: []driver.InputDesc{
-			{Type: shader.DataTypeFloat, Size: 2, Offset: 0},
-			{Type: shader.DataTypeFloat, Size: 2, Offset: 4 * 2},
-		},
-		Stride: 4 * 4,
-	}
 	vsh, err := b.NewVertexShader(vsSrc)
 	if err != nil {
 		return pipelines, err
 	}
 	defer vsh.Release()
 	for i, format := range []driver.TextureFormat{driver.TextureFormatOutput, driver.TextureFormatSRGBA} {
-		{
-			fsh, err := b.NewFragmentShader(fsSrc[materialTexture])
+		for _, mat := range []materialType{materialTexture, materialColor, materialLinearGradient} {
+			pipelines[i][mat], err = newColorPipeline(b, vsh, fsSrc[mat], uniforms[mat], blend, format)
 			if err != nil {
 				return pipelines, err
 			}
-			defer fsh.Release()
-			pipe, err := b.NewPipeline(driver.PipelineDesc{
-				VertexShader:   vsh,
-				FragmentShader: fsh,
-				BlendDesc:      blend,
-				VertexLayout:   layout,
-				PixelFormat:    format,
-				Topology:       driver.TopologyTriangleStrip,
-			})
-			if err != nil {
-				return pipelines, err
-			}
-			var vertBuffer *uniformBuffer
-			if u := uniforms[materialTexture]; u != nil {
-				vertBuffer = newUniformBuffer(b, u)
-			}
-			pipelines[i][materialTexture] = &pipeline{pipe, vertBuffer}
-		}
-		{
-			var vertBuffer *uniformBuffer
-			fsh, err := b.NewFragmentShader(fsSrc[materialColor])
-			if err != nil {
-				return pipelines, err
-			}
-			defer fsh.Release()
-			pipe, err := b.NewPipeline(driver.PipelineDesc{
-				VertexShader:   vsh,
-				FragmentShader: fsh,
-				BlendDesc:      blend,
-				VertexLayout:   layout,
-				PixelFormat:    format,
-				Topology:       driver.TopologyTriangleStrip,
-			})
-			if err != nil {
-				return pipelines, err
-			}
-			if u := uniforms[materialColor]; u != nil {
-				vertBuffer = newUniformBuffer(b, u)
-			}
-			pipelines[i][materialColor] = &pipeline{pipe, vertBuffer}
-		}
-		{
-			var vertBuffer *uniformBuffer
-			fsh, err := b.NewFragmentShader(fsSrc[materialLinearGradient])
-			if err != nil {
-				return pipelines, err
-			}
-			defer fsh.Release()
-			pipe, err := b.NewPipeline(driver.PipelineDesc{
-				VertexShader:   vsh,
-				FragmentShader: fsh,
-				BlendDesc:      blend,
-				VertexLayout:   layout,
-				PixelFormat:    format,
-				Topology:       driver.TopologyTriangleStrip,
-			})
-			if err != nil {
-				return pipelines, err
-			}
-			if u := uniforms[materialLinearGradient]; u != nil {
-				vertBuffer = newUniformBuffer(b, u)
-			}
-			pipelines[i][materialLinearGradient] = &pipeline{pipe, vertBuffer}
 		}
 	}
 	return pipelines, nil
+}
+
+// maskBlend multiplies what is drawn over by one minus the alpha drawn.
+// A mask operation draws one minus the alpha of its brush, so that where it
+// covers c of a pixel with alpha a, the layer keeps c*a + (1-c) of the pixel:
+// all of it outside the shape of a clip path, whose bounds the operation
+// fills.
+var maskBlend = driver.BlendDesc{
+	SrcFactor: driver.BlendFactorZero,
+	DstFactor: driver.BlendFactorOneMinusSrcAlpha,
+}
+
+// maskPipelines are the pipelines of the operations of paint.PushMask, for
+// colors and linear gradients, created when a frame first masks a layer.
+// They draw into layers only, so only in the format of a layer.
+type maskPipelines struct {
+	vsSrc     shader.Sources
+	fsSrc     [3]shader.Sources
+	uniforms  [3][]byte
+	pipelines [2]*pipeline
+}
+
+func (m *maskPipelines) get(b driver.Device, mat materialType) *pipeline {
+	if p := m.pipelines[mat]; p != nil {
+		return p
+	}
+	vsh, err := b.NewVertexShader(m.vsSrc)
+	if err != nil {
+		panic(err)
+	}
+	defer vsh.Release()
+	p, err := newColorPipeline(b, vsh, m.fsSrc[mat], m.uniforms[mat], maskBlend, driver.TextureFormatSRGBA)
+	if err != nil {
+		panic(err)
+	}
+	m.pipelines[mat] = p
+	return p
+}
+
+func (m *maskPipelines) release() {
+	for i, p := range m.pipelines {
+		if p != nil {
+			p.Release()
+			m.pipelines[i] = nil
+		}
+	}
+}
+
+func newColorPipeline(b driver.Device, vsh driver.VertexShader, fsSrc shader.Sources, uniforms []byte, blend driver.BlendDesc, format driver.TextureFormat) (*pipeline, error) {
+	fsh, err := b.NewFragmentShader(fsSrc)
+	if err != nil {
+		return nil, err
+	}
+	defer fsh.Release()
+	pipe, err := b.NewPipeline(driver.PipelineDesc{
+		VertexShader:   vsh,
+		FragmentShader: fsh,
+		BlendDesc:      blend,
+		VertexLayout: driver.VertexLayout{
+			Inputs: []driver.InputDesc{
+				{Type: shader.DataTypeFloat, Size: 2, Offset: 0},
+				{Type: shader.DataTypeFloat, Size: 2, Offset: 4 * 2},
+			},
+			Stride: 4 * 4,
+		},
+		PixelFormat: format,
+		Topology:    driver.TopologyTriangleStrip,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var buf *uniformBuffer
+	if uniforms != nil {
+		buf = newUniformBuffer(b, uniforms)
+	}
+	return &pipeline{pipe, buf}, nil
 }
 
 func (r *renderer) stencilClips(pathCache *opCache, shared driver.Buffer, ops []*pathOp) {
@@ -1091,7 +1107,7 @@ func (r *renderer) resample(src FBO, area f32.Rectangle, dst FBO, size image.Poi
 	uvScale, uvOffset := texSpaceTransform(area, src.size)
 	uv := f32.AffineId().Scale(f32.Point{}, uvScale).Offset(uvOffset)
 	var none f32color.RGBA
-	r.blitter.blit(materialTexture, true, none, none, none, scale, off, 1, uv)
+	r.blitter.blit(materialTexture, false, true, none, none, none, scale, off, 1, uv)
 	r.ctx.EndRenderPass()
 	r.ctx.PrepareTexture(dst.tex)
 }
@@ -1108,6 +1124,7 @@ func (d *drawOps) reset(viewport image.Point) {
 	d.transStack = d.transStack[:0]
 	d.layers = d.layers[:0]
 	d.opacityStack = d.opacityStack[:0]
+	d.masks = 0
 }
 
 func (d *drawOps) collect(root *op.Ops, viewport image.Point) {
@@ -1317,9 +1334,11 @@ loop:
 				outer:     state.cpath,
 				parent:    parent,
 				depth:     depth,
+				masks:     d.masks,
 				opStart:   len(d.imageOps),
 			})
 			d.opacityStack = append(d.opacityStack, lidx)
+			d.masks = 0
 			if blur > 0 {
 				// The operation above shows the layer in the clip; what
 				// the layer draws is clipped only by its own clips, so
@@ -1332,8 +1351,20 @@ loop:
 			idx := d.opacityStack[n-1]
 			d.layers[idx].opEnd = len(d.imageOps)
 			d.opacityStack = d.opacityStack[:n-1]
+			d.masks = d.layers[idx].masks
 			if d.layers[idx].blur > 0 {
 				state.cpath = d.layers[idx].outer
+			}
+			// The parent holds what its layers drew, which its masks may
+			// cover; packLayers extends it the same way.
+			if c := d.layers[idx].clip; !c.Empty() {
+				d.addLayerClip(c)
+			}
+		case ops.TypePushMask:
+			d.masks++
+		case ops.TypePopMask:
+			if d.masks > 0 {
+				d.masks--
 			}
 
 		case ops.TypeStroke:
@@ -1430,6 +1461,38 @@ loop:
 			}
 
 			bounds := cl.Round()
+			if d.masks > 0 {
+				// A mask covers only what its layer drew so far, and does not
+				// extend the layer, nor reach what is outside of layers.
+				n := len(d.opacityStack)
+				if n == 0 || state.matType == materialTexture {
+					if clipData != nil {
+						state.cpath = state.cpath.parent
+					}
+					continue
+				}
+				bounds = bounds.Intersect(d.layers[d.opacityStack[n-1]].clip)
+				if bounds.Empty() {
+					if clipData != nil {
+						state.cpath = state.cpath.parent
+					}
+					continue
+				}
+				mat := state.materialFor(bnd, off, partialTrans, bounds)
+				mat.mask = true
+				mat.color = f32color.RGBA{A: 1 - mat.color.A}
+				mat.color1 = f32color.RGBA{A: 1 - mat.color1.A}
+				mat.color2 = f32color.RGBA{A: 1 - mat.color2.A}
+				d.imageOps = append(d.imageOps, imageOp{
+					path:     state.cpath,
+					clip:     bounds,
+					material: mat,
+				})
+				if clipData != nil {
+					state.cpath = state.cpath.parent
+				}
+				continue
+			}
 			mat := state.materialFor(bnd, off, partialTrans, bounds)
 
 			rect := state.cpath == nil || state.cpath.rect
@@ -1563,16 +1626,11 @@ func (r *renderer) drawOps(isFBO bool, opOff, viewport image.Point, ops []imageO
 
 		scale, off := clipSpaceTransform(drc, viewport)
 		var fbo FBO
-		fboIdx := 0
-		if isFBO {
-			fboIdx = 1
-		}
 		switch img.clipType {
 		case clipTypeNone:
-			p := r.blitter.pipelines[fboIdx][m.material]
-			r.ctx.BindPipeline(p.pipeline)
+			r.ctx.BindPipeline(r.blitter.pipeline(m.material, m.mask, isFBO).pipeline)
 			r.ctx.BindVertexBuffer(r.blitter.quadVerts, 0)
-			r.blitter.blit(m.material, isFBO, m.color, m.color1, m.color2, scale, off, m.opacity, m.uvTrans)
+			r.blitter.blit(m.material, m.mask, isFBO, m.color, m.color1, m.color2, scale, off, m.opacity, m.uvTrans)
 			continue
 		case clipTypePath:
 			fbo = r.pather.stenciler.cover(img.place.Idx)
@@ -1588,19 +1646,26 @@ func (r *renderer) drawOps(isFBO bool, opOff, viewport image.Point, ops []imageO
 			Max: img.place.Pos.Add(drc.Size()),
 		}
 		coverScale, coverOff := texSpaceTransform(f32.FRect(uv), fbo.size)
-		p := r.pather.coverer.pipelines[fboIdx][m.material]
-		r.ctx.BindPipeline(p.pipeline)
+		r.ctx.BindPipeline(r.pather.coverer.pipeline(m.material, m.mask, isFBO).pipeline)
 		r.ctx.BindVertexBuffer(r.blitter.quadVerts, 0)
-		r.pather.cover(m.material, isFBO, m.color, m.color1, m.color2, scale, off, m.uvTrans, coverScale, coverOff)
+		r.pather.cover(m.material, m.mask, isFBO, m.color, m.color1, m.color2, scale, off, m.uvTrans, coverScale, coverOff)
 	}
 }
 
-func (b *blitter) blit(mat materialType, fbo bool, col f32color.RGBA, col1, col2 f32color.RGBA, scale, off f32.Point, opacity float32, uvTrans f32.Affine2D) {
+// pipeline returns the pipeline that draws material mat, to a layer if fbo.
+func (b *blitter) pipeline(mat materialType, mask, fbo bool) *pipeline {
+	if mask {
+		return b.mask.get(b.ctx, mat)
+	}
 	fboIdx := 0
 	if fbo {
 		fboIdx = 1
 	}
-	p := b.pipelines[fboIdx][mat]
+	return b.pipelines[fboIdx][mat]
+}
+
+func (b *blitter) blit(mat materialType, mask, fbo bool, col f32color.RGBA, col1, col2 f32color.RGBA, scale, off f32.Point, opacity float32, uvTrans f32.Affine2D) {
+	p := b.pipeline(mat, mask, fbo)
 	b.ctx.BindPipeline(p.pipeline)
 	var uniforms *blitUniforms
 	switch mat {

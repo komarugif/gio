@@ -115,7 +115,9 @@ func (x *Context) SetKeymap(xkbKeyMap, xkbState unsafe.Pointer) {
 
 func (x *Context) LoadKeymap(format int, fd int, size int) error {
 	x.DestroyKeymapState()
-	mapData, err := syscall.Mmap(int(fd), 0, int(size), syscall.PROT_READ, syscall.MAP_SHARED)
+	// From wl_seat 7 the keymap must be mapped private: a shared mapping
+	// may fail.
+	mapData, err := syscall.Mmap(int(fd), 0, int(size), syscall.PROT_READ, syscall.MAP_PRIVATE)
 	if err != nil {
 		return fmt.Errorf("newXKB: mmap of keymap failed: %v", err)
 	}

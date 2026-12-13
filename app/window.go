@@ -48,8 +48,9 @@ type Window struct {
 	initialOpts    []Option
 	initialActions []system.Action
 
-	ctx context
-	gpu gpu.GPU
+	ctx         context
+	gpu         gpu.GPU
+	surfaceSize image.Point // Frame size at the last successful context refresh.
 	// resetGPU asks the window to drop its GPU and context before its
 	// next frame (ResetGPUs).
 	resetGPU atomic.Bool
@@ -133,6 +134,18 @@ type eventSummary struct {
 	destroy      *DestroyEvent
 	// drops wait in order; moves one after another are one.
 	drops []DropEvent
+	// passed are a driver's own events, in order, the last of each kind
+	// one after another.
+	passed []passedEvent
+}
+
+// passedEvent is an event of a driver that the window gives the program as
+// it is, such as Haiku's of the window's place. One after another of its
+// kind replaces it: the program needs the last.
+type passedEvent interface {
+	event.Event
+	// passedKind names the kind of the event.
+	passedKind() string
 }
 
 type callbacks struct {
@@ -176,7 +189,10 @@ func (w *Window) validateAndProcess(size image.Point, sync bool, frame *op.Ops, 
 				sync = true
 			}
 		}
-		if sync && w.ctx != nil {
+		// A client resize can arrive on an ordinary animation frame. In
+		// particular Wayland need not send a configure for an app.Size.
+		// Compare with the refreshed surface, since frames can be coalesced.
+		if w.ctx != nil && (sync || w.surfaceSize != size) {
 			if err := w.ctx.Refresh(); err != nil {
 				if errors.Is(err, errOutOfDate) {
 					// Surface couldn't be created for transient reasons. Skip
@@ -189,6 +205,7 @@ func (w *Window) validateAndProcess(size image.Point, sync bool, frame *op.Ops, 
 				}
 				return err
 			}
+			w.surfaceSize = size
 		}
 		if w.ctx != nil {
 			if err := w.ctx.Lock(); err != nil {
@@ -560,6 +577,7 @@ func (w *Window) destroyGPU() {
 	if w.ctx != nil {
 		w.ctx.Release()
 		w.ctx = nil
+		w.surfaceSize = image.Point{}
 	}
 }
 
@@ -641,6 +659,13 @@ func (w *Window) nextEvent() (event.Event, bool) {
 			s.drops = nil
 		}
 		return e, true
+	case len(s.passed) > 0:
+		e := s.passed[0]
+		s.passed = s.passed[1:]
+		if len(s.passed) == 0 {
+			s.passed = nil
+		}
+		return e, true
 	case s.frame != nil:
 		e := *s.frame
 		s.frame = nil
@@ -707,6 +732,13 @@ func (w *Window) processEvent(e event.Event) bool {
 			<-q
 		}
 		w.coalesced.destroy = &e2
+	case passedEvent:
+		p := w.coalesced.passed
+		if n := len(p); n > 0 && p[n-1].passedKind() == e2.passedKind() {
+			p[n-1] = e2
+		} else {
+			w.coalesced.passed = append(p, e2)
+		}
 	case ViewEvent:
 		if !e2.Valid() && w.gpu != nil {
 			w.ctx.Lock()

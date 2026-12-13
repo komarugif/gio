@@ -16,8 +16,9 @@ import (
 // xi2ScrollUnit is a unit of smooth scrolling of XInput 2.1, a scroll
 // valuator's increment, in the units of Gio's scroll events on X11: the
 // core protocol sends a notch of a wheel as a press and a release of its
-// button, of 10 each. A notch scrolls as far either way.
-const xi2ScrollUnit = 20
+// button, of 60 each, 120 a notch as on Wayland and Windows. A notch
+// scrolls as far either way.
+const xi2ScrollUnit = 120
 
 // xi2Axis is a scroll valuator of a device.
 type xi2Axis struct {

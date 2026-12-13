@@ -77,6 +77,8 @@ const (
 	TypeSemanticSelected
 	TypeSemanticEnabled
 	TypeActionInput
+	TypePushMask
+	TypePopMask
 )
 
 type StackID struct {
@@ -113,6 +115,7 @@ const (
 	TransStack
 	PassStack
 	OpacityStack
+	MaskStack
 	_StackKind
 )
 
@@ -130,6 +133,8 @@ const (
 	TypePopTransformLen     = 1
 	TypePushOpacityLen      = 1 + 4 + 4
 	TypePopOpacityLen       = 1
+	TypePushMaskLen         = 1
+	TypePopMaskLen          = 1
 	TypeRedrawLen           = 1 + 8
 	TypeImageLen            = 1 + 1
 	TypePaintLen            = 1
@@ -428,6 +433,8 @@ var opProps = [0x100]opProp{
 	TypeSemanticSelected: {Size: TypeSemanticSelectedLen, NumRefs: 0},
 	TypeSemanticEnabled:  {Size: TypeSemanticEnabledLen, NumRefs: 0},
 	TypeActionInput:      {Size: TypeActionInputLen, NumRefs: 0},
+	TypePushMask:         {Size: TypePushMaskLen, NumRefs: 0},
+	TypePopMask:          {Size: TypePopMaskLen, NumRefs: 0},
 }
 
 func (t OpType) props() (size, numRefs uint32) {
@@ -459,6 +466,10 @@ func (t OpType) String() string {
 		return "PushOpacity"
 	case TypePopOpacity:
 		return "PopOpacity"
+	case TypePushMask:
+		return "PushMask"
+	case TypePopMask:
+		return "PopMask"
 	case TypeImage:
 		return "Image"
 	case TypePaint:

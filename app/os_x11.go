@@ -615,7 +615,9 @@ func (w *x11Window) pointerButton(release bool, button uint, pos f32.Point, t C.
 		ev.Kind = pointer.Release
 	}
 	var btn pointer.Buttons
-	const scrollScale = 10
+	// A notch of the wheel is a press and a release of its button, 120
+	// together, as on Wayland and Windows.
+	const scrollScale = 60
 	switch button {
 	case C.Button1:
 		btn = pointer.ButtonPrimary
@@ -643,11 +645,11 @@ func (w *x11Window) pointerButton(release bool, button uint, pos f32.Point, t C.
 		// http://xahlee.info/linux/linux_x11_mouse_button_number.html
 		// scroll left.
 		ev.Kind = pointer.Scroll
-		ev.Scroll.X = -scrollScale * 2
+		ev.Scroll.X = -scrollScale
 	case 7:
 		// scroll right
 		ev.Kind = pointer.Scroll
-		ev.Scroll.X = +scrollScale * 2
+		ev.Scroll.X = +scrollScale
 	default:
 		return
 	}

@@ -218,3 +218,37 @@ func (t OpacityStack) Pop() {
 	data := ops.Write(t.ops, ops.TypePopOpacityLen)
 	data[0] = byte(ops.TypePopOpacity)
 }
+
+// MaskStack represents a mask of the innermost layer, drawn by the paint
+// operations until Pop is called.
+type MaskStack struct {
+	ops     *ops.Ops
+	id      ops.StackID
+	macroID uint32
+}
+
+// PushMask makes the paint operations until [MaskStack.Pop] mask the
+// innermost layer of [PushOpacity] or [PushBlur]: where such an operation
+// paints, it multiplies what the layer has drawn so far by the alpha of its
+// brush, and leaves the rest of the layer as it is. A [LinearGradientOp] from
+// opaque to transparent fades the layer out across the gradient, smoothly and
+// without drawing the layer again; the color of the brush is not used.
+//
+// The mask is applied when the layer is drawn, before the layer is blended
+// with what is under it, and only to what the layer drew before PushMask:
+// operations after Pop are drawn unmasked. Only the alpha of [ColorOp] and
+// [LinearGradientOp] brushes masks; image brushes are ignored. Outside any
+// layer the paint operations of a mask are ignored. A layer pushed inside the
+// mask is not part of it: it is drawn as content of the masked layer.
+func PushMask(o *op.Ops) MaskStack {
+	id, macroID := ops.PushOp(&o.Internal, ops.MaskStack)
+	data := ops.Write(&o.Internal, ops.TypePushMaskLen)
+	data[0] = byte(ops.TypePushMask)
+	return MaskStack{ops: &o.Internal, id: id, macroID: macroID}
+}
+
+func (m MaskStack) Pop() {
+	ops.PopOp(m.ops, ops.MaskStack, m.id, m.macroID)
+	data := ops.Write(m.ops, ops.TypePopMaskLen)
+	data[0] = byte(ops.TypePopMask)
+}

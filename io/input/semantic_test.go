@@ -10,6 +10,7 @@ import (
 
 	"gioui.org/f32"
 	"gioui.org/io/event"
+	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	"gioui.org/io/semantic"
 	"gioui.org/op"
@@ -131,5 +132,59 @@ func printTree(indent int, n SemanticNode) {
 	fmt.Printf("%d: %+v\n", n.ID, n.Desc)
 	for _, c := range n.Children {
 		printTree(indent+1, c)
+	}
+}
+
+// A handler that takes no clicks or scrolls — keys only, or only Enter
+// and Leave, as a tooltip's — adds no gesture to its area, and must not
+// take away what the area declares itself. On the root it used to drop
+// the root's own node, and with it the children of every top-level node
+// but the first: a whole overlay vanished from the tree while its
+// buttons still took clicks.
+func TestSemanticsSurviveHandlersWithoutGestures(t *testing.T) {
+	var (
+		ops op.Ops
+		r   Router
+	)
+	keys, tips := new(int), new(int)
+	// The keyboard's handler of an overlay, on the root area.
+	event.Op(&ops, keys)
+	for i, rect := range []image.Rectangle{image.Rect(0, 0, 50, 50), image.Rect(50, 0, 100, 50)} {
+		outer := clip.Rect(rect).Push(&ops)
+		semantic.LabelOp(fmt.Sprintf("group%d", i)).Add(&ops)
+		inner := clip.Rect(rect.Inset(10)).Push(&ops)
+		semantic.Button.Add(&ops)
+		semantic.LabelOp(fmt.Sprintf("button%d", i)).Add(&ops)
+		inner.Pop()
+		outer.Pop()
+	}
+	// A labeled area whose handler only hears the pointer enter and leave.
+	tip := clip.Rect(image.Rect(0, 50, 100, 100)).Push(&ops)
+	semantic.LabelOp("tip").Add(&ops)
+	event.Op(&ops, tips)
+	tip.Pop()
+	r.Event(key.FocusFilter{Target: keys})
+	r.Event(pointer.Filter{Target: tips, Kinds: pointer.Enter | pointer.Leave})
+	r.Frame(&ops)
+	tree := r.AppendSemantics(nil)
+	root := tree[0]
+	if root.Desc.Bounds != image.Rect(-1e6, -1e6, 1e6, 1e6) {
+		t.Fatalf("the first node is not the root: %+v", root.Desc)
+	}
+	verifyTree(t, 0, root)
+	labels := map[string]bool{}
+	var walk func(SemanticNode)
+	walk = func(n SemanticNode) {
+		labels[n.Desc.Label] = true
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	walk(root)
+	for _, want := range []string{"group0", "button0", "group1", "button1", "tip"} {
+		if !labels[want] {
+			printTree(0, root)
+			t.Errorf("%q is missing from the tree", want)
+		}
 	}
 }

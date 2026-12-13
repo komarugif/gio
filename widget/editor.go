@@ -63,6 +63,10 @@ type Editor struct {
 	Mask rune
 	// InputHint specifies the type of on-screen keyboard to be displayed.
 	InputHint key.InputHint
+	// Label names the editor to accessibility, as its hint or the label
+	// beside it names it on the screen. The editor's area is its own, so
+	// no label can be given to it from outside.
+	Label string
 	// MaxLen limits the editor content to a maximum length. Zero means no limit.
 	MaxLen int
 	// Filter is the list of characters allowed in the Editor. If Filter is empty,
@@ -762,6 +766,9 @@ func (e *Editor) layout(gtx layout.Context, textMaterial, selectMaterial op.Call
 		e.showCaret = !blinking || dt%timePerBlink < timePerBlink/2
 	}
 	semantic.Editor.Add(gtx.Ops)
+	if e.Label != "" {
+		semantic.LabelOp(e.Label).Add(gtx.Ops)
+	}
 	if e.Len() > 0 {
 		e.paintSelection(gtx, selectMaterial)
 		if !e.HideText {

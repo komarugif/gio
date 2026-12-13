@@ -635,3 +635,54 @@ func TestBlur(t *testing.T) {
 		}
 	})
 }
+
+func TestMask(t *testing.T) {
+	white := color.NRGBA{R: 255, G: 255, B: 255, A: 255}
+	blue := color.NRGBA{B: 255, A: 255}
+	run(t, func(ops *op.Ops) {
+		paint.FillShape(ops, white, clip.Rect{Max: image.Pt(128, 128)}.Op())
+		// Outside a layer, a mask does nothing.
+		m := paint.PushMask(ops)
+		paint.FillShape(ops, color.NRGBA{}, clip.Rect{Max: image.Pt(128, 128)}.Op())
+		m.Pop()
+		layer := paint.PushOpacity(ops, 1)
+		paint.FillShape(ops, blue, clip.Rect{Max: image.Pt(128, 128)}.Op())
+		m = paint.PushMask(ops)
+		// The top half fades in from the left, the brush's color unused.
+		paint.LinearGradientOp{
+			Stop1:  f32.Pt(0, 0),
+			Color1: color.NRGBA{R: 255},
+			Stop2:  f32.Pt(64, 0),
+			Color2: color.NRGBA{R: 255, A: 255},
+		}.Add(ops)
+		func() {
+			defer clip.Rect{Max: image.Pt(64, 64)}.Push(ops).Pop()
+			paint.PaintOp{}.Add(ops)
+		}()
+		// A clear circle in the bottom half leaves the corners of its bounds.
+		paint.FillShape(ops, color.NRGBA{}, clip.Ellipse{Min: image.Pt(64, 64), Max: image.Pt(128, 128)}.Op(ops))
+		m.Pop()
+		// Drawn after the mask, unmasked.
+		paint.FillShape(ops, blue, clip.Rect{Min: image.Pt(0, 112), Max: image.Pt(16, 128)}.Op())
+		layer.Pop()
+	}, func(r result) {
+		r.expect(0, 0, colornames.White)
+		r.expect(100, 10, colornames.Blue)
+		r.expect(10, 100, colornames.Blue)
+		r.expect(96, 96, colornames.White)
+		r.expect(65, 65, colornames.Blue)
+		r.expect(127, 127, colornames.Blue)
+		r.expect(4, 120, colornames.Blue)
+		// Across the fade, the light of white falls a little with every
+		// pixel; blending is linear, so measure it in linear light.
+		prev := float32(1)
+		for x := range 64 {
+			c := r.img.RGBAAt(x, 32)
+			red := f32color.LinearFromSRGB(color.NRGBA{R: c.R, A: 255}).R
+			if want := 1 - (float32(x)+.5)/64; red > prev || math.Abs(float64(red-want)) > .03 {
+				t.Errorf("at (%d, 32) got %v, want a smooth fade", x, c)
+			}
+			prev = red
+		}
+	})
+}

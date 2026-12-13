@@ -110,6 +110,9 @@ const struct wl_pointer_listener gio_pointer_listener = {
 	.axis_source = gio_onPointerAxisSource,
 	.axis_stop = gio_onPointerAxisStop,
 	.axis_discrete = gio_onPointerAxisDiscrete,
+#ifdef WL_POINTER_AXIS_VALUE120_SINCE_VERSION
+	.axis_value120 = gio_onPointerAxisValue120,
+#endif
 };
 
 const struct wl_touch_listener gio_touch_listener = {

@@ -78,6 +78,21 @@ The root go.mod selects this copy; the shared Go module cache is unchanged.
     24-bit visuals. That touches `internal/egl`, shared with Android, and is left
     out. The Vulkan fallback keeps opaque composite alpha; Wayland uses EGL first.
 
+- Wayland window modes (`app/os_wayland.go`, `app/wayland_config.go`):
+  apply the compositor's maximized, fullscreen and suspended state at
+  `xdg_surface.configure`. This includes changes from the system title bar.
+  Clients waiting for windowed mode can resize after KWin has restored the
+  borders and shadow. Keep the last normal size for a zero-size hint.
+  `TestWaylandServerMaximizeAndRestore` and `TestWaylandFullscreenOverMaximized`
+  exercise these transitions.
+
+- Client-initiated resize (`app/window.go`, `app/os_wayland.go`): refresh the
+  rendering surface when the submitted frame size changes, even on an
+  animation frame. On KDE Wayland a programmatic `app.Size` could leave the
+  previous EGL buffer around the smaller content. Update the opaque and blur
+  regions for the new surface size as well. `TestResizeOnAnimationFrame`
+  covers resizing without a compositor sync.
+
 - Hidden Wayland windows (`app/os_wayland.go`, `app/os_wayland.c`,
   `app/wayland_xdg_shell.{c,h}`): `xdg_wm_base` is bound at version 6 at most,
   instead of 1, so that the compositor reports a toplevel it no longer presents,
@@ -165,6 +180,35 @@ The root go.mod selects this copy; the shared Go module cache is unchanged.
     `io/input` `TestPointerBlurLayer`. `TestStrokedPathCoincidentControlPoint`,
     `TestPathReuse` and `TestStrokedRect` fail on llvmpipe with upstream v0.10.2
     as well.
+
+- Masks of opacity (`paint.PushMask`), for the messenger's edges that fade out
+  (the music player's running title, the wallet card emerging from its pill),
+  which were drawn as strips, each a layer of its own opacity: steps showed,
+  and the content was drawn again for every strip.
+  - `internal/ops/ops.go`, `op/paint/paint.go`: `TypePushMask`/`TypePopMask`
+    (added after the last op type, so none is renumbered) and a `MaskStack`.
+    The paint operations between them multiply what the innermost layer drew
+    so far by the alpha of their brush, where they paint; a linear gradient
+    fades the layer smoothly. Only color and linear gradient brushes mask;
+    image brushes, and masks outside any layer, are ignored. A layer pushed
+    inside a mask is content of the masked layer.
+  - `gpu/gpu.go`, `gpu/path.go`: a mask operation is an ordinary blit or cover
+    of the existing shaders, drawn with the blend `Zero, OneMinusSrcAlpha` and
+    one minus the brush's alpha, so that a pixel covered by c with alpha a
+    keeps c*a + (1-c) of itself: outside a clip path's shape, inside its bounds,
+    the layer stays as it was. No shaders were added (the shaders are compiled
+    ahead in `gioui.org/shader`, DXBC included), and every backend already had
+    these blend factors. The four pipelines of masks (blit and cover, for
+    colors and gradients, in the layers' format only) are made the first time a
+    frame masks. A mask is cut to its layer's bounds so far and never extends
+    the layer; a popped layer extends its parent at once (as `packLayers` does
+    later), so that a mask covers what nested layers drew. `createColorPrograms`
+    makes its pipelines with `newColorPipeline`, shared with the masks.
+  - Tests: `gpu/internal/rendertest` `TestMask` (with `refs/TestMask.png`):
+    the fade is smooth in linear light, a clip path's corners are kept, what is
+    drawn after the mask and a mask outside a layer are left alone. Run on
+    llvmpipe through EGL (OpenGL ES) and through Vulkan (lavapipe); D3D11 and
+    Metal not run.
 
 - A new X11 window is set up completely before it is published
   (`app/os_x11.go`, `app/window.go`). `Run` runs on the caller's goroutine
@@ -351,9 +395,10 @@ Run the focused check from the project root:
   can glide by a notch and follow the fingers at once
   (`gio-mw/widget/scroll`). Upstream Gio has no such field; `gio-mw` reads
   it, and so builds with this fork only.
-  - `app/os_wayland.go`: set when the frame had `wl_pointer.axis_discrete`
-    steps, which only a wheel sends; a touchpad (`axis` alone) and the fling
-    Gio makes after `axis_stop` leave it unset.
+  - `app/os_wayland.go`: set when the frame had a wheel's notches,
+    `wl_pointer.axis_value120` (`wl_seat` 8) or `axis_discrete` (before),
+    which only a wheel sends; a touchpad (`axis` alone) and the fling Gio
+    makes after `axis_stop` leave it unset.
   - `app/os_x11.go`, `app/os_x11_xi2.go`: set for the buttons 4 to 7 and for
     the smooth scrolling of a device that is no touchpad, unset for a
     touchpad's (XInput 2, below). Without XInput 2 the core protocol tells
@@ -379,8 +424,8 @@ Run the focused check from the project root:
   the stick is let go, with nothing like a touchpad's kinetic scrolling.
   - `app/os_wayland.go`: set when the frame's `wl_pointer.axis_source` is
     `continuous`, which libinput reports for a trackpoint's scrolling and a
-    mouse's with a button held, and for the fling Gio makes after it. The
-    source was ignored before.
+    mouse's with a button held. The source was ignored before. Gio makes no
+    fling after it (below, "A wheel's notch is 120").
   - Other platforms leave it unset. On X11, XInput 2 tells no source of
     smooth scrolling.
 
@@ -406,8 +451,8 @@ Run the focused check from the project root:
     pointer events, so it takes its buttons and moves from XInput 2 too,
     through the same code (`pointerButton`). A motion's scroll valuators,
     running totals, scroll by their change from the last value, in units of
-    the valuator's increment, 20 of Gio's scroll units each, a notch's two
-    core button events of 10: a wheel scrolls as far as before. The buttons
+    the valuator's increment, 120 of Gio's scroll units each, a notch's two
+    core button events of 60: a wheel scrolls as far either way. The buttons
     4 to 7 the server emulates from them (`XIPointerEmulated`) are skipped;
     other emulated buttons, a touchscreen's, are not. The last values are
     forgotten when the pointer enters, as it scrolled elsewhere meanwhile,
@@ -503,6 +548,38 @@ Run the focused check from the project root:
     arguments the roster gave in a `B_ARGV_RECEIVED` message
     (`gh_launch_args`, `GH_ABI` 5), as it does to a program it starts for a
     click on a notification.
+  - `HaikuPlaceEvent` and `HaikuDesktopEvent` (`GH_ABI` 6): where the
+    window's content is on the screen, at each move (`BWindow::FrameMoved`,
+    `GH_EV_MOVE`) and once after `HaikuViewEvent`; and what the desktop
+    shows behind the windows (`gh_window_desktop`): the screen's size, the
+    desktop's color and the wallpaper of the current workspace, its file
+    and how Tracker places it, read from the `be:bgndimginfo` attribute of
+    the desktop's directory. It is sent once after `HaikuViewEvent`, and
+    when the attribute changes (a node monitor of the window), another
+    workspace is switched to or the screen changes (`GH_EV_DESKTOP`). The
+    app_server has no blur and shows nothing through a window: KomaruGram
+    draws the blurred wallpaper behind its window by these. `app/window.go`
+    gives the program such events of a driver as they are (`passedEvent`),
+    the last of each kind one after another; an event it did not know made
+    it panic. Checked on Haiku R1/beta6: the events come at the start and
+    at a move by `hey`; a change of the wallpaper and of the workspace is
+    not checked.
+  - A window without the system's frame (`Decorated(false)`,
+    `B_NO_BORDER_WINDOW_LOOK`) can be moved and resized (`GH_ABI` 7), for a
+    program that draws its own frame: a press on what the program made an
+    area of `system.ActionMove` has the window follow the pointer until the
+    release (`gh_window_start_move`, the view's `MouseMoved`), and a double
+    click there zooms it or puts it back; the right and the bottom edges,
+    5 pixels, and the corner between them resize it within its limits,
+    with the cursors of it. The press and the release of such a drag are
+    not given to the program. Leaving fullscreen gave every window the
+    system's frame; it keeps the one it had. Taking the system's frame off
+    a window, or giving it back, keeps the window where the user sees it:
+    a `BWindow` is its content, with the tab and the border around it, so
+    the look alone made the window smaller by them, and with them again
+    larger. The content takes the place of the frame
+    (`BWindow::DecoratorFrame`) when it goes, and gives it back when it
+    comes.
   - `app/gl_haiku.go`: OpenGL 3.3 core through OSMesa into memory, drawn
     into an `SRGB8_ALPHA8` texture and blitted to OSMesa's linear
     framebuffer undecoded; the context is `Shared` and keeps a vertex array
@@ -916,3 +993,82 @@ Run the focused check from the project root:
   with its kind, and a window drawn with either loads that GPU's 3D
   engine alone, as the GPU Engine counters of the process tell; with the
   AMD one, the NVIDIA one, which the screen is on, only copies the frames.
+
+- `internal/egl/egl_unix.go` (`NewX11Context`), `app/egl_x11.go`: the X11
+  window gets its EGL display with `eglGetPlatformDisplayEXT(EGL_PLATFORM_X11_EXT,
+  …)` where the library has `EGL_EXT_platform_x11`, and with `eglGetDisplay`
+  where it has not. Plain `eglGetDisplay` leaves the platform to be guessed:
+  Mesa recognizes a `wl_display` or a `gbm_device`, never an Xlib `Display`,
+  and takes the platform it was built to prefer. Where that is Wayland (Mesa
+  25.3 of KDE neon), `eglInitialize` reads the `Display` as a `wl_display`
+  and crashes, in a Wayland session or not, and with `-tags nowayland` too;
+  only `EGL_PLATFORM=x11` saved it. Upstream calls `eglGetDisplay`.
+- `app/os_wayland.go`, `app/wayland_cursor_shape.{c,h}`, `app/wayland_tablet.c`:
+  where the compositor has `wp_cursor_shape_manager_v1` (KWin, Mutter,
+  wlroots), the window names the cursor's shape, and the compositor draws
+  it from the theme, at the size and scale, the user chose, as Qt and GTK
+  have it drawn: the pointer's `wp_cursor_shape_device_v1` is made the
+  first time a cursor is set, and destroyed before the pointer.
+  `pointer.Cursor` maps to the shapes as `xCursor` names them in themes;
+  the resizes at the edges of an undecorated window to the edges' shapes;
+  `CursorNone` hides the cursor as before. Without the protocol the window
+  draws the cursor itself, as upstream does, from the theme
+  `XCURSOR_THEME` names, at 32 or `XCURSOR_SIZE`: Plasma sets neither, so
+  libwayland-cursor found no theme `default` and drew its own X11 arrow,
+  larger than Breeze's and with no hand. The glue was generated by
+  wayland-scanner 1.26 from `staging/cursor-shape/cursor-shape-v1.xml`, and
+  `stable/tablet/tablet-v2.xml` for the tablet tool's interface it names,
+  of wayland-protocols' main of 2026-12-13.
+
+- A wheel's notch is 120 in scroll events on X11 and Wayland, as on Windows
+  (`WHEEL_DELTA`) and now Haiku, so that a notch scrolls as far in a window
+  of Wayland and one of XWayland; before, it was 150 on KDE Plasma's Wayland
+  and 100 on Weston's and GNOME's, and 20 on X11 (`gio-mw/widget/scroll`
+  scaled X11's by 5). Measured live on KDE Plasma 6 against Chrome, which
+  scrolls a notch by 120 Dp in both (`docs/SCROLLING.md` in KomaruGram).
+  - `app/os_wayland.go`, `app/os_wayland.c`: `wl_seat` is bound at version
+    8 where the compositor offers it and libwayland's headers know of
+    `axis_value120` (1.21 and later; 5 otherwise, as before). A wheel's
+    scrolling is its `axis_value120`, 120 a notch, or its `axis_discrete`
+    steps, 120 each, and not the axis value the compositor sends with it,
+    its own step (15 on KDE Plasma, 10 on Weston and GNOME): Chromium and Qt
+    scroll by the notches too. A high-resolution wheel's fractions of a
+    notch come as such, and `Wheel` is set for them: at version 5 KWin sent
+    them as axis values without steps, which scrolled as a touchpad, and
+    four quarters of a notch scrolled 70 pixels instead of 150.
+  - `app/os_wayland.go`: a touchpad's and a trackpoint's axis values, in
+    the surface's units, are multiplied by the buffer's scale, as the
+    pointer's position is, and as macOS's are: lists work in the window's
+    pixels. Not checked at a scale other than 1.
+  - `app/os_wayland.go`: no fling after a trackpoint's scrolling
+    (`continuous`), which stops when the stick is let go, as in Chromium,
+    and as under XWayland, which tells no stop. Measured with a pointing
+    stick made through uinput, scrolling by its middle button: 900 pixels
+    in the window of Wayland, 864 in XWayland's, Chrome 900 and 863; with
+    the fling it was 1656.
+  - `app/os_x11.go`: the buttons 4 to 7 scroll 60 for a press and 60 for a
+    release, 120 a notch; 6 and 7 scrolled twice as far as 4 and 5 before.
+    `app/xi2scroll.go`: `xi2ScrollUnit`, a unit of XInput 2's smooth
+    scrolling, is 120.
+  - `app/os_haiku.go`: a notch is 120, not 100. Not checked on Haiku.
+  - `app/internal/xkb/xkb_unix.go`: the keymap is mapped private, as
+    `wl_seat` 7 requires; a shared mapping may fail there.
+  - Widgets that take scroll events as pixels (`gesture.Scroll`, the
+    `layout.List` and the editor that use it) scroll 120 pixels a notch on
+    X11 and Wayland now, not 20 and 150.
+
+- `io/input/pointer.go` (`pointerQueue.Frame`): a handler's gestures are
+  added to what its area declares, instead of deciding it. The area's
+  semantic validity was set to "has a click or scroll gesture", so a
+  handler that takes neither — keys only (an overlay's `event.Op` for its
+  focus), or only Enter and Leave (a tooltip's) — took away the label
+  and class the area declared. On the root area it took away the root's
+  own node, and `AppendSemantics`, which expands only the first top-level
+  node, then dropped the children of every other: an overlay's buttons
+  (the profile's wallet card) took clicks but were not in the tree.
+  `TestSemanticsSurviveHandlersWithoutGestures`.
+
+- `widget/editor.go`: `Editor.Label` names the editor to accessibility
+  (`semantic.LabelOp` beside its `semantic.Editor`). The editor pushes
+  its own area in `Layout`, so nothing outside could name it; the
+  messenger sets it to the field's hint or title. `TestEditorLabel`.

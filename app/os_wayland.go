@@ -67,6 +67,13 @@ import (
 //go:generate wayland-scanner client-header /usr/share/wayland-protocols/stable/linux-dmabuf/linux-dmabuf-v1.xml wayland_linux_dmabuf.h
 //go:generate wayland-scanner private-code /usr/share/wayland-protocols/stable/linux-dmabuf/linux-dmabuf-v1.xml wayland_linux_dmabuf.c
 //go:generate sed -i "1s;^;//go:build ((linux \\&\\& !android) || freebsd) \\&\\& !nowayland\\n\\n;" wayland_linux_dmabuf.c
+// cursor-shape-v1 names a tablet tool's interface, whose code tablet-v2
+// gives: the client calls nothing of it.
+//go:generate wayland-scanner client-header /usr/share/wayland-protocols/staging/cursor-shape/cursor-shape-v1.xml wayland_cursor_shape.h
+//go:generate wayland-scanner private-code /usr/share/wayland-protocols/staging/cursor-shape/cursor-shape-v1.xml wayland_cursor_shape.c
+//go:generate wayland-scanner private-code /usr/share/wayland-protocols/stable/tablet/tablet-v2.xml wayland_tablet.c
+//go:generate sed -i "1s;^;//go:build ((linux \\&\\& !android) || freebsd) \\&\\& !nowayland\\n\\n;" wayland_cursor_shape.c
+//go:generate sed -i "1s;^;//go:build ((linux \\&\\& !android) || freebsd) \\&\\& !nowayland\\n\\n;" wayland_tablet.c
 
 /*
 #cgo linux pkg-config: wayland-client wayland-cursor
@@ -84,6 +91,16 @@ import (
 #include "wayland_xdg_toplevel_icon.h"
 #include "wayland_linux_dmabuf.h"
 #include "wayland_background_effect.h"
+#include "wayland_cursor_shape.h"
+
+// GIO_SEAT_VERSION is the version of wl_seat bound: 8, for the
+// axis_value120 of high-resolution wheels, where libwayland's headers
+// know of it (1.21 and later), else 5.
+#ifdef WL_POINTER_AXIS_VALUE120_SINCE_VERSION
+#define GIO_SEAT_VERSION 8
+#else
+#define GIO_SEAT_VERSION 5
+#endif
 
 extern const struct wl_registry_listener gio_registry_listener;
 extern const struct ext_background_effect_manager_v1_listener gio_background_effect_manager_listener;
@@ -131,6 +148,9 @@ type wlDisplay struct {
 	// with, while the display is made.
 	dmabuf         *C.struct_zwp_linux_dmabuf_v1
 	dmabufFeedback *C.struct_zwp_linux_dmabuf_feedback_v1
+	// cursorShapes lets the compositor draw the pointer's cursor, of the
+	// shape named, from the theme the user chose: see window.setCursorShape.
+	cursorShapes *C.struct_wp_cursor_shape_manager_v1
 
 	// Notification pipe fds.
 	notify struct {
@@ -143,13 +163,16 @@ type wlDisplay struct {
 }
 
 type wlSeat struct {
-	disp     *wlDisplay
-	seat     *C.struct_wl_seat
-	name     C.uint32_t
-	pointer  *C.struct_wl_pointer
-	touch    *C.struct_wl_touch
-	keyboard *C.struct_wl_keyboard
-	im       *C.struct_zwp_text_input_v3
+	disp    *wlDisplay
+	seat    *C.struct_wl_seat
+	name    C.uint32_t
+	pointer *C.struct_wl_pointer
+	// cursorShape is the pointer's device of cursor-shape-v1, made once
+	// the display has its manager and the seat a pointer.
+	cursorShape *C.struct_wp_cursor_shape_device_v1
+	touch       *C.struct_wl_touch
+	keyboard    *C.struct_wl_keyboard
+	im          *C.struct_zwp_text_input_v3
 
 	// The most recent input serial.
 	serial C.uint32_t
@@ -203,14 +226,15 @@ type window struct {
 	decor      *C.struct_zxdg_toplevel_decoration_v1
 	effect     *C.struct_ext_background_effect_surface_v1
 	blurWanted bool // the BlurBehind option; config.BlurBehind is what was granted
-	// pendingSuspended is the suspended state of the last toplevel configure,
-	// applied by the surface configure that completes it.
-	pendingSuspended bool
-	ppdp, ppsp       float32
-	scroll           struct {
+	toplevel   wlToplevel
+	ppdp, ppsp float32
+	scroll     struct {
 		time  time.Duration
 		steps image.Point
-		dist  f32.Point
+		// v120 is a wheel's scrolling of the frame in 120ths of a notch,
+		// from wl_seat 8 (axis_value120), which replaces steps there.
+		v120 image.Point
+		dist f32.Point
 		// continuous is set when the axis source of the frame is
 		// continuous: a trackpoint's scrolling, say.
 		continuous bool
@@ -226,9 +250,14 @@ type window struct {
 		// such as border resizes and window moves. It
 		// is nil if the pointer is not in a system gesture
 		// area.
-		system  *C.struct_wl_cursor
-		surf    *C.struct_wl_surface
-		cursors struct {
+		system *C.struct_wl_cursor
+		// shape is the cursor asked for, and systemEdge the edge of
+		// system's resize, for the compositor's cursors of
+		// cursor-shape-v1.
+		shape      pointer.Cursor
+		systemEdge C.uint32_t
+		surf       *C.struct_wl_surface
+		cursors    struct {
 			pointer         *C.struct_wl_cursor
 			resizeNorth     *C.struct_wl_cursor
 			resizeSouth     *C.struct_wl_cursor
@@ -262,8 +291,7 @@ type window struct {
 	// size is the unscaled window size (unlike config.Size which is scaled).
 	size         image.Point
 	config       Config
-	wsize        image.Point // window config size before going fullscreen or maximized
-	inCompositor bool        // window is moving or being resized
+	inCompositor bool // window is moving or being resized
 
 	clipReads chan transfer.DataEvent
 	// dropReads bring the files of drags over the window.
@@ -585,6 +613,10 @@ func (s *wlSeat) destroy() {
 		C.zwp_text_input_v3_destroy(s.im)
 		s.im = nil
 	}
+	if s.cursorShape != nil {
+		C.wp_cursor_shape_device_v1_destroy(s.cursorShape)
+		s.cursorShape = nil
+	}
 	if s.pointer != nil {
 		C.wl_pointer_release(s.pointer)
 	}
@@ -615,6 +647,10 @@ func (s *wlSeat) updateCaps(caps C.uint32_t) {
 		s.pointer = C.wl_seat_get_pointer(s.seat)
 		C.wl_pointer_add_listener(s.pointer, &C.gio_pointer_listener, unsafe.Pointer(s.seat))
 	case s.pointer != nil && caps&C.WL_SEAT_CAPABILITY_POINTER == 0:
+		if s.cursorShape != nil {
+			C.wp_cursor_shape_device_v1_destroy(s.cursorShape)
+			s.cursorShape = nil
+		}
 		C.wl_pointer_release(s.pointer)
 		s.pointer = nil
 	}
@@ -646,12 +682,13 @@ func gio_onXdgSurfaceConfigure(data unsafe.Pointer, wmSurf *C.struct_xdg_surface
 	w.serial = serial
 	C.xdg_surface_ack_configure(wmSurf, serial)
 	w.configured = true
-	if w.pendingSuspended != w.config.Suspended {
-		w.config.Suspended = w.pendingSuspended
-		if !w.config.Suspended && w.config.Mode == Minimized {
-			// Minimized window got brought back up: it is no longer so.
-			w.config.Mode = Windowed
-		}
+	prev := w.config
+	if size := w.toplevel.apply(&w.config, w.size); size != w.size {
+		w.size = size
+		w.updateOpaqueRegion()
+	}
+	if prev.Mode != w.config.Mode || prev.Suspended != w.config.Suspended {
+		w.config.Size = w.size.Mul(w.scale)
 		w.ProcessEvent(ConfigEvent{Config: w.config})
 	}
 	if w.config.Suspended {
@@ -671,17 +708,18 @@ func gio_onToplevelClose(data unsafe.Pointer, topLvl *C.struct_xdg_toplevel) {
 //export gio_onToplevelConfigure
 func gio_onToplevelConfigure(data unsafe.Pointer, topLvl *C.struct_xdg_toplevel, width, height C.int32_t, states *C.struct_wl_array) {
 	w := callbackLoad(data).(*window)
-	if width != 0 && height != 0 {
-		w.size = image.Pt(int(width), int(height))
-		w.updateOpaqueRegion()
-	}
-	// The states take effect with the xdg_surface configure that follows.
-	w.pendingSuspended = false
+	var maximized, fullscreen, suspended bool
 	for _, state := range unsafe.Slice((*C.uint32_t)(states.data), uintptr(states.size)/unsafe.Sizeof(C.uint32_t(0))) {
-		if state == C.XDG_TOPLEVEL_STATE_SUSPENDED {
-			w.pendingSuspended = true
+		switch state {
+		case C.XDG_TOPLEVEL_STATE_MAXIMIZED:
+			maximized = true
+		case C.XDG_TOPLEVEL_STATE_FULLSCREEN:
+			fullscreen = true
+		case C.XDG_TOPLEVEL_STATE_SUSPENDED:
+			suspended = true
 		}
 	}
+	w.toplevel.stage(image.Pt(int(width), int(height)), maximized, fullscreen, suspended)
 }
 
 //export gio_onToplevelDecorationConfigure
@@ -759,7 +797,7 @@ func gio_onSurfaceEnter(data unsafe.Pointer, surf *C.struct_wl_surface, output *
 	w.updateOutputs()
 	if w.config.Mode == Minimized {
 		// Minimized window got brought back up: it is no longer so.
-		w.config.Mode = Windowed
+		w.config.Mode = w.toplevel.mode
 		w.ProcessEvent(ConfigEvent{Config: w.config})
 	}
 }
@@ -792,7 +830,7 @@ func gio_onRegistryGlobal(data unsafe.Pointer, reg *C.struct_wl_registry, name C
 		if d.seat != nil {
 			break
 		}
-		s := (*C.struct_wl_seat)(C.wl_registry_bind(reg, name, &C.wl_seat_interface, 5))
+		s := (*C.struct_wl_seat)(C.wl_registry_bind(reg, name, &C.wl_seat_interface, max(5, min(version, C.GIO_SEAT_VERSION))))
 		if s == nil {
 			// No support for v5 protocol.
 			break
@@ -828,6 +866,9 @@ func gio_onRegistryGlobal(data unsafe.Pointer, reg *C.struct_wl_registry, name C
 		d.dmabuf = (*C.struct_zwp_linux_dmabuf_v1)(C.wl_registry_bind(reg, name, &C.zwp_linux_dmabuf_v1_interface, 4))
 		d.dmabufFeedback = C.zwp_linux_dmabuf_v1_get_default_feedback(d.dmabuf)
 		C.zwp_linux_dmabuf_feedback_v1_add_listener(d.dmabufFeedback, &C.gio_dmabuf_feedback_listener, nil)
+	case "wp_cursor_shape_manager_v1":
+		// Version 1 has every shape Gio's cursors need.
+		d.cursorShapes = (*C.struct_wp_cursor_shape_manager_v1)(C.wl_registry_bind(reg, name, &C.wp_cursor_shape_manager_v1_interface, 1))
 	case "ext_background_effect_manager_v1":
 		d.effects = (*C.struct_ext_background_effect_manager_v1)(C.wl_registry_bind(reg, name, &C.ext_background_effect_manager_v1_interface, 1))
 		C.ext_background_effect_manager_v1_add_listener(d.effects, &C.gio_background_effect_manager_listener, unsafe.Pointer(d.disp))
@@ -1117,12 +1158,19 @@ func gio_onPointerFrame(data unsafe.Pointer, p *C.struct_wl_pointer) {
 }
 
 // flushFling starts the fling after a touchpad's scrolling, once the
-// compositor told it ended; it tells whether one started.
+// compositor told it ended; it tells whether one started. A trackpoint's
+// scrolling, continuous, stops when the stick is let go, with no fling,
+// as in Chromium, and as under XWayland, which tells no stop.
 func (w *window) flushFling() bool {
 	if !w.fling.start {
 		return false
 	}
 	w.fling.start = false
+	if w.fling.continuous {
+		w.fling.xExtrapolation = fling.Extrapolation{}
+		w.fling.yExtrapolation = fling.Extrapolation{}
+		return false
+	}
 	estx, esty := w.fling.xExtrapolation.Estimate(), w.fling.yExtrapolation.Estimate()
 	w.fling.xExtrapolation = fling.Extrapolation{}
 	w.fling.yExtrapolation = fling.Extrapolation{}
@@ -1152,6 +1200,27 @@ func gio_onPointerAxisStop(data unsafe.Pointer, p *C.struct_wl_pointer, t, axis 
 	s := callbackLoad(data).(*wlSeat)
 	w := s.pointerFocus
 	w.fling.start = true
+}
+
+//export gio_onPointerAxisValue120
+func gio_onPointerAxisValue120(data unsafe.Pointer, p *C.struct_wl_pointer, axis C.uint32_t, value120 C.int32_t) {
+	s := callbackLoad(data).(*wlSeat)
+	w := s.pointerFocus
+	if w == nil {
+		return
+	}
+	w.resetFling()
+	switch axis {
+	case C.WL_POINTER_AXIS_HORIZONTAL_SCROLL:
+		w.scroll.v120.X += int(value120)
+	case C.WL_POINTER_AXIS_VERTICAL_SCROLL:
+		// horizontal scroll if shift + mousewheel(up/down) pressed.
+		if w.disp.xkb.Modifiers() == key.ModShift {
+			w.scroll.v120.X += int(value120)
+		} else {
+			w.scroll.v120.Y += int(value120)
+		}
+	}
 }
 
 //export gio_onPointerAxisDiscrete
@@ -1219,59 +1288,53 @@ func (w *window) Configure(options []Option) {
 	if cnf.icon != nil {
 		w.setIcon(cnf.icon)
 	}
-	if cnf.Transparent != prev.Transparent || cnf.BlurBehind != w.blurWanted {
-		w.config.Transparent, w.blurWanted = cnf.Transparent, cnf.BlurBehind
-		// Applied with the next frame, which a changed config asks for.
-		w.updateOpaqueRegion()
-	}
-
+	oldSize := w.size
 	switch cnf.Mode {
 	case Fullscreen:
-		switch prev.Mode {
-		case Minimized, Fullscreen:
-		default:
-			w.config.Mode = Fullscreen
-			w.wsize = w.config.Size
+		if prev.Mode != Minimized && prev.Mode != Fullscreen {
 			C.xdg_toplevel_set_fullscreen(w.topLvl, nil)
 		}
 	case Minimized:
-		switch prev.Mode {
-		case Minimized, Fullscreen:
-		default:
+		if prev.Mode != Minimized && prev.Mode != Fullscreen {
 			w.config.Mode = Minimized
 			C.xdg_toplevel_set_minimized(w.topLvl)
 		}
 	case Maximized:
-		switch prev.Mode {
-		case Minimized, Fullscreen:
-		default:
-			w.config.Mode = Maximized
-			w.wsize = w.config.Size
+		if prev.Mode != Minimized && prev.Mode != Fullscreen && prev.Mode != Maximized {
 			C.xdg_toplevel_set_maximized(w.topLvl)
-			w.setTitle(prev, cnf)
 		}
+		w.setTitle(prev, cnf)
 	case Windowed:
+		// Keep reporting the compositor's mode until the matching configure.
+		// In particular a client may wait for Windowed before calling Size.
 		switch prev.Mode {
 		case Fullscreen:
-			w.config.Mode = Windowed
-			w.size = w.wsize.Div(w.scale)
 			C.xdg_toplevel_unset_fullscreen(w.topLvl)
+		case Maximized:
+			C.xdg_toplevel_unset_maximized(w.topLvl)
 		case Minimized:
 			w.config.Mode = Windowed
-		case Maximized:
-			w.config.Mode = Windowed
-			w.size = w.wsize.Div(w.scale)
-			C.xdg_toplevel_unset_maximized(w.topLvl)
 		}
 		w.setTitle(prev, cnf)
 		if prev.Size != cnf.Size {
-			w.config.Size = cnf.Size
-			w.config.Size.Y += int(w.decoHeight()) * w.scale
-			w.size = w.config.Size.Div(w.scale)
+			size := cnf.Size.Div(w.scale)
+			size.Y += w.decoHeight()
+			if prev.Mode == Maximized || prev.Mode == Fullscreen {
+				w.toplevel.requested = size
+			} else {
+				w.size = size
+				w.config.Size = size.Mul(w.scale)
+			}
 		}
 		w.config.MinSize = cnf.MinSize
 		w.config.MaxSize = cnf.MaxSize
 		w.setWindowConstraints()
+	}
+	// The opaque and blur regions are in surface coordinates. Apply
+	// them after resolving the requested size, even without a configure.
+	if oldSize != w.size || cnf.Transparent != prev.Transparent || cnf.BlurBehind != w.blurWanted {
+		w.config.Transparent, w.blurWanted = cnf.Transparent, cnf.BlurBehind
+		w.updateOpaqueRegion()
 	}
 	w.ProcessEvent(ConfigEvent{Config: w.config})
 }
@@ -1411,6 +1474,7 @@ func (w *window) resize(serial, edge C.uint32_t) {
 }
 
 func (w *window) SetCursor(cursor pointer.Cursor) {
+	w.cursor.shape = cursor
 	w.cursor.cursor = w.loadCursor(cursor)
 	w.updateCursor()
 }
@@ -1424,7 +1488,11 @@ func (w *window) updateCursor() {
 	w.setCursor(ptr, s.pointerSerial)
 }
 
-func (w *window) setCursor(pointer *C.struct_wl_pointer, serial C.uint32_t) {
+func (w *window) setCursor(ptr *C.struct_wl_pointer, serial C.uint32_t) {
+	if w.setCursorShape(ptr, serial) {
+		return
+	}
+	pointer := ptr
 	c := w.cursor.system
 	if c == nil {
 		c = w.cursor.cursor
@@ -1443,6 +1511,83 @@ func (w *window) setCursor(pointer *C.struct_wl_pointer, serial C.uint32_t) {
 	C.wl_surface_attach(w.cursor.surf, buf, 0, 0)
 	C.wl_surface_damage(w.cursor.surf, 0, 0, C.int32_t(img.width), C.int32_t(img.height))
 	C.wl_surface_commit(w.cursor.surf)
+}
+
+// setCursorShape has the compositor draw the cursor, of the shape asked
+// for or of the system gesture's resize, from the theme and at the size the
+// user chose, as Qt and GTK have it drawn. It reports whether it did: not
+// without the compositor's cursor-shape-v1, when the window draws the
+// cursor of the theme XCURSOR_THEME names, or libwayland-cursor's own
+// without the variable, which Plasma does not set.
+func (w *window) setCursorShape(ptr *C.struct_wl_pointer, serial C.uint32_t) bool {
+	device := w.disp.seat.cursorShapeDevice(ptr)
+	if device == nil {
+		return false
+	}
+	if w.cursor.system == nil && w.cursor.shape == pointer.CursorNone {
+		C.wl_pointer_set_cursor(ptr, serial, nil, 0, 0)
+		return true
+	}
+	shape := cursorShapes[pointer.CursorDefault]
+	if w.cursor.system != nil {
+		shape = resizeShapes[w.cursor.systemEdge]
+	} else if int(w.cursor.shape) < len(cursorShapes) && cursorShapes[w.cursor.shape] != 0 {
+		shape = cursorShapes[w.cursor.shape]
+	}
+	C.wp_cursor_shape_device_v1_set_shape(device, serial, shape)
+	return true
+}
+
+// cursorShapeDevice is the device of cursor-shape-v1 of the seat's pointer
+// ptr, made the first time it is asked for; nil when the compositor has no
+// such protocol.
+func (s *wlSeat) cursorShapeDevice(ptr *C.struct_wl_pointer) *C.struct_wp_cursor_shape_device_v1 {
+	if s.cursorShape == nil && s.disp.cursorShapes != nil && ptr != nil && ptr == s.pointer {
+		s.cursorShape = C.wp_cursor_shape_manager_v1_get_pointer(s.disp.cursorShapes, ptr)
+	}
+	return s.cursorShape
+}
+
+// cursorShapes are the shapes of cursor-shape-v1 of Gio's cursors, as
+// xCursor names them in the themes; none for CursorNone.
+var cursorShapes = [...]C.uint32_t{
+	pointer.CursorDefault:                  C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT,
+	pointer.CursorText:                     C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_TEXT,
+	pointer.CursorVerticalText:             C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_VERTICAL_TEXT,
+	pointer.CursorPointer:                  C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER,
+	pointer.CursorCrosshair:                C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_CROSSHAIR,
+	pointer.CursorAllScroll:                C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_ALL_SCROLL,
+	pointer.CursorColResize:                C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_COL_RESIZE,
+	pointer.CursorRowResize:                C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_ROW_RESIZE,
+	pointer.CursorGrab:                     C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_GRAB,
+	pointer.CursorGrabbing:                 C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_GRABBING,
+	pointer.CursorNotAllowed:               C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NOT_ALLOWED,
+	pointer.CursorWait:                     C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_WAIT,
+	pointer.CursorProgress:                 C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_PROGRESS,
+	pointer.CursorNorthWestResize:          C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NW_RESIZE,
+	pointer.CursorNorthEastResize:          C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NE_RESIZE,
+	pointer.CursorSouthWestResize:          C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_SW_RESIZE,
+	pointer.CursorSouthEastResize:          C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_SE_RESIZE,
+	pointer.CursorNorthSouthResize:         C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NS_RESIZE,
+	pointer.CursorEastWestResize:           C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_EW_RESIZE,
+	pointer.CursorWestResize:               C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_W_RESIZE,
+	pointer.CursorEastResize:               C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_E_RESIZE,
+	pointer.CursorNorthResize:              C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_N_RESIZE,
+	pointer.CursorSouthResize:              C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_S_RESIZE,
+	pointer.CursorNorthEastSouthWestResize: C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NESW_RESIZE,
+	pointer.CursorNorthWestSouthEastResize: C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NWSE_RESIZE,
+}
+
+// resizeShapes are the shapes of the resizes of the window's edges.
+var resizeShapes = map[C.uint32_t]C.uint32_t{
+	C.XDG_TOPLEVEL_RESIZE_EDGE_TOP:          C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_N_RESIZE,
+	C.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM:       C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_S_RESIZE,
+	C.XDG_TOPLEVEL_RESIZE_EDGE_LEFT:         C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_W_RESIZE,
+	C.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT:        C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_E_RESIZE,
+	C.XDG_TOPLEVEL_RESIZE_EDGE_TOP_LEFT:     C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NW_RESIZE,
+	C.XDG_TOPLEVEL_RESIZE_EDGE_TOP_RIGHT:    C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NE_RESIZE,
+	C.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM_LEFT:  C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_SW_RESIZE,
+	C.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM_RIGHT: C.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_SE_RESIZE,
 }
 
 func (w *window) resetFling() {
@@ -1897,27 +2042,26 @@ func (w *window) flushScroll() {
 		dist := float32(w.fling.anim.Tick(time.Now()))
 		fling = w.fling.dir.Mul(dist)
 	}
-	// The Wayland reported scroll distance for
-	// discrete scroll axes is only 10 pixels, where
-	// 100 seems more appropriate.
-	const discreteScale = 10
-	if w.scroll.steps.X != 0 {
-		w.scroll.dist.X *= discreteScale
-	}
-	if w.scroll.steps.Y != 0 {
-		w.scroll.dist.Y *= discreteScale
-	}
+	// Only a wheel sends notches, in 120ths (axis_value120) or whole
+	// (axis_discrete, before wl_seat 8); a touchpad and the fling send
+	// none.
+	wheel := w.scroll.steps != (image.Point{}) || w.scroll.v120 != (image.Point{})
+	// A wheel's notch is wheelNotch, as on X11 and Windows (WHEEL_DELTA),
+	// whatever the axis value the compositor sends with it: its step, 10 on
+	// Weston and GNOME and 15 on KDE Plasma. Chromium and Qt scroll by the
+	// notches too. A touchpad's and a trackpoint's axis values are in the
+	// surface's units, as the pointer's position, and are scaled as it is.
+	w.scroll.dist.X = w.axisDistance(w.scroll.dist.X, w.scroll.v120.X, w.scroll.steps.X)
+	w.scroll.dist.Y = w.axisDistance(w.scroll.dist.Y, w.scroll.v120.Y, w.scroll.steps.Y)
 	total := w.scroll.dist.Add(fling)
 	if total == (f32.Point{}) {
+		w.scroll.steps, w.scroll.v120 = image.Point{}, image.Point{}
 		return
 	}
-	if w.scroll.steps == (image.Point{}) {
+	if !wheel {
 		w.fling.xExtrapolation.SampleDelta(w.scroll.time, -w.scroll.dist.X)
 		w.fling.yExtrapolation.SampleDelta(w.scroll.time, -w.scroll.dist.Y)
 	}
-	// Only a wheel sends discrete steps; a touchpad and the fling send
-	// none.
-	wheel := w.scroll.steps != (image.Point{})
 	continuous := w.scroll.continuous
 	if w.scroll.dist == (f32.Point{}) {
 		// The fling alone: it is of the scrolling it carries on.
@@ -1929,6 +2073,7 @@ func (w *window) flushScroll() {
 	// re-process the scroll distance.
 	w.scroll.dist = f32.Point{}
 	w.scroll.steps = image.Point{}
+	w.scroll.v120 = image.Point{}
 	w.ProcessEvent(pointer.Event{
 		Kind:       pointer.Scroll,
 		Source:     pointer.Mouse,
@@ -1940,6 +2085,23 @@ func (w *window) flushScroll() {
 		Time:       w.scroll.time,
 		Modifiers:  w.disp.xkb.Modifiers(),
 	})
+}
+
+// wheelNotch is a wheel's notch in scroll events.
+const wheelNotch = 120
+
+// axisDistance is the scrolling of an axis in a frame: dist, the sum of
+// the axis values, and the notches of a wheel in 120ths (v120) or whole
+// (steps).
+func (w *window) axisDistance(dist float32, v120, steps int) float32 {
+	switch {
+	case v120 != 0:
+		return float32(v120) * wheelNotch / 120
+	case steps != 0:
+		return float32(steps) * wheelNotch
+	default:
+		return dist * float32(w.scale)
+	}
 }
 
 func (w *window) onPointerMotion(x, y C.wl_fixed_t, t C.uint32_t) {
@@ -1956,9 +2118,9 @@ func (w *window) onPointerMotion(x, y C.wl_fixed_t, t C.uint32_t) {
 		Time:      time.Duration(t) * time.Millisecond,
 		Modifiers: w.disp.xkb.Modifiers(),
 	})
-	c, _ := w.systemGesture()
-	if c != w.cursor.system {
-		w.cursor.system = c
+	c, edge := w.systemGesture()
+	if c != w.cursor.system || edge != w.cursor.systemEdge {
+		w.cursor.system, w.cursor.systemEdge = c, edge
 		w.updateCursor()
 	}
 }
@@ -2268,6 +2430,9 @@ func (d *wlDisplay) destroy() {
 	}
 	if d.icons != nil {
 		C.xdg_toplevel_icon_manager_v1_destroy(d.icons)
+	}
+	if d.cursorShapes != nil {
+		C.wp_cursor_shape_manager_v1_destroy(d.cursorShapes)
 	}
 	if d.decor != nil {
 		C.zxdg_decoration_manager_v1_destroy(d.decor)

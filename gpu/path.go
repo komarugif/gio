@@ -34,6 +34,7 @@ type coverer struct {
 	texUniforms            *coverTexUniforms
 	colUniforms            *coverColUniforms
 	linearGradientUniforms *coverLinearGradientUniforms
+	mask                   maskPipelines
 }
 
 type coverTexUniforms struct {
@@ -158,17 +159,17 @@ func newCoverer(ctx driver.Device) *coverer {
 	c.colUniforms = new(coverColUniforms)
 	c.texUniforms = new(coverTexUniforms)
 	c.linearGradientUniforms = new(coverLinearGradientUniforms)
-	pipelines, err := createColorPrograms(ctx, gio.Shader_cover_vert, gio.Shader_cover_frag,
-		[...][]byte{
-			byteslice.View(c.colUniforms),
-			byteslice.View(c.linearGradientUniforms),
-			byteslice.View(c.texUniforms),
-		},
-	)
+	uniforms := [...][]byte{
+		byteslice.View(c.colUniforms),
+		byteslice.View(c.linearGradientUniforms),
+		byteslice.View(c.texUniforms),
+	}
+	pipelines, err := createColorPrograms(ctx, gio.Shader_cover_vert, gio.Shader_cover_frag, uniforms)
 	if err != nil {
 		panic(err)
 	}
 	c.pipelines = pipelines
+	c.mask = maskPipelines{vsSrc: gio.Shader_cover_vert, fsSrc: gio.Shader_cover_frag, uniforms: uniforms}
 	return c
 }
 
@@ -320,6 +321,7 @@ func (p *pather) release() {
 }
 
 func (c *coverer) release() {
+	c.mask.release()
 	for _, p := range c.pipelines {
 		for _, p := range p {
 			p.Release()
@@ -389,11 +391,11 @@ func (s *stenciler) stencilPath(bounds image.Rectangle, offset f32.Point, uv ima
 	}
 }
 
-func (p *pather) cover(mat materialType, isFBO bool, col f32color.RGBA, col1, col2 f32color.RGBA, scale, off f32.Point, uvTrans f32.Affine2D, coverScale, coverOff f32.Point) {
-	p.coverer.cover(mat, isFBO, col, col1, col2, scale, off, uvTrans, coverScale, coverOff)
+func (p *pather) cover(mat materialType, mask, isFBO bool, col f32color.RGBA, col1, col2 f32color.RGBA, scale, off f32.Point, uvTrans f32.Affine2D, coverScale, coverOff f32.Point) {
+	p.coverer.cover(mat, mask, isFBO, col, col1, col2, scale, off, uvTrans, coverScale, coverOff)
 }
 
-func (c *coverer) cover(mat materialType, isFBO bool, col f32color.RGBA, col1, col2 f32color.RGBA, scale, off f32.Point, uvTrans f32.Affine2D, coverScale, coverOff f32.Point) {
+func (c *coverer) cover(mat materialType, mask, isFBO bool, col f32color.RGBA, col1, col2 f32color.RGBA, scale, off f32.Point, uvTrans f32.Affine2D, coverScale, coverOff f32.Point) {
 	var uniforms *coverUniforms
 	switch mat {
 	case materialColor:
@@ -419,12 +421,21 @@ func (c *coverer) cover(mat materialType, isFBO bool, col f32color.RGBA, col1, c
 	}
 	uniforms.transform = [4]float32{scale.X, scale.Y, off.X, off.Y}
 	uniforms.uvCoverTransform = [4]float32{coverScale.X, coverScale.Y, coverOff.X, coverOff.Y}
+	c.pipeline(mat, mask, isFBO).UploadUniforms(c.ctx)
+	c.ctx.DrawArrays(0, 4)
+}
+
+// pipeline returns the pipeline that covers with material mat, in a layer if
+// isFBO.
+func (c *coverer) pipeline(mat materialType, mask, isFBO bool) *pipeline {
+	if mask {
+		return c.mask.get(c.ctx, mat)
+	}
 	fboIdx := 0
 	if isFBO {
 		fboIdx = 1
 	}
-	c.pipelines[fboIdx][mat].UploadUniforms(c.ctx)
-	c.ctx.DrawArrays(0, 4)
+	return c.pipelines[fboIdx][mat]
 }
 
 func init() {
