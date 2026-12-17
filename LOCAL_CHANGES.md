@@ -3,6 +3,46 @@
 Base: gioui.org v0.10.2, copied from the project's installed dependency.
 The root go.mod selects this copy; the shared Go module cache is unchanged.
 
+- Upstream commits after v0.10.2, taken in December 2026 up to `e415f053`
+  (upstream's main of 16 December) where they applied with no conflict, by
+  `git cherry-pick -x`, so each carries its upstream hash:
+  `84191806` gpu/internal/rendertest/refs: update reference images
+  `a5280e4f` app: [Windows] fix custom decoration restore on secondary displays
+  `968f366c` app: cancel pointer input when window loses focus
+  `ab27d6c3` widget: make editor support control+arrow word navigation
+  `0573d3c9` widget: allow selection to clear at edge of textbox with arrow key
+  `c035a619` app: [macOS] allow GioView to become first responder alongside external views
+  `ee153476` app: fix Windows modifier key state
+  `c7517b7d` app: map Windows numpad keys
+  `5f567c93` text: use iterators to segment paragraphs
+  `dbfe0280` app: [Windows] hide maximize button when MaxSize is set
+  `89d957c8` app: [Wayland] add Toplevel to WaylandViewEvent
+  `dc7e6295` op/clip: do not stroke empty paths
+  `08c90034` widget: add Editor and Selectable PaintSelectionWhenUnfocused
+  `49fa70b6` text: fix staticcheck warnings in tests
+  `fd8b8788` app/internal/xkb: don't advance the compose state on key release
+  `71eaa220` app: [android] don't block when the activity is re-created
+  `4b6f7cdc` io/key,app: add NameInsert
+  `82e32d53` app: [macOS] add fourth and fifth mouse buttons
+  `d61bf2da` app: [android] deliver Back with predictive back enabled
+  `ba799cc6` app: [android] give hardware key events their modifiers and names
+  `c2a339fa` app: [android] keep running in the background with a foreground service
+  `76bd9abb` app,gpu: [iOS] require iOS 13 and drop the checks for older versions
+  `24f37972` app: [macOS/iOS] post the wakeup to the main thread, also from it
+  `2249b423` app: [Windows] disable IME when no editor has focus
+  `2c50760d` app: make Wayland EGL context current before disabling VSync
+  `7c718b54` app: [macOS] allow disabling TopMost
+  `1ee76820` app: don't deliver events after DestroyEvent
+  `9816a101` app: [Wayland] don't draw twice in updateOutputs
+  `eec609b2` widget: move to the start or end on up and down in single-line editors
+  `e415f053` app: [Wayland] add missing wl_display_cancel_read
+  `9393ca1c` (widget: text index test clustering) was taken and reverted:
+  its expectations are those of go-text v0.3.5, and this fork is still on
+  v0.3.4. The upstream commits that conflicted with this fork's changes,
+  and those this fork has in its own form (surrogate pairs in `WM_CHAR`,
+  a title-only `Configure`, the arrow collapsing a selection, a lost device
+  in `Present`, the X11 wheel, file drops), are not taken.
+
 - `app/internal/xkb/xkb_unix.go`: non-ASCII printable keysyms are converted through
   libxkbcommon to Unicode key names instead of being dropped. With Ctrl/Super,
   non-Latin alphabet keys resolve through a Latin group on the same physical key,
