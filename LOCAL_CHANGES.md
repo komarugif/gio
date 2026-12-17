@@ -36,12 +36,33 @@ The root go.mod selects this copy; the shared Go module cache is unchanged.
   `9816a101` app: [Wayland] don't draw twice in updateOutputs
   `eec609b2` widget: move to the start or end on up and down in single-line editors
   `e415f053` app: [Wayland] add missing wl_display_cancel_read
+  Then, with their conflicts resolved, each adapted where its commit
+  message says so:
+  `a185e063` widget: fix word deletion with Ctrl on non-Apple platforms
+  `de75fc65` internal/gl: prefer newer libs
+  `203b3f06` app: [X11] add fourth and fifth mouse buttons (in `pointerButton`,
+  so through XInput 2 as well)
+  `fec44ec1` app: [X11] don't report pointer focus as window focus
+  `2919cda5` app: [X11] send pointer.Cancel when the pointer leaves the window
+  (checked live through XWayland: a row's hover stayed after the pointer
+  left the window, and goes with it)
+  `327752e9` app: [X11] refuse the clipboard requests that are not supported
+  (without upstream's password manager hint)
+  `32741cbe` app: [Windows] pass both handles to ReleaseDC
+  `45b8c2fe` app: [iOS] adopt the UIScene life cycle
+  `ff63fbb7` app: [Android/iOS] add BackgroundEvent and ForegroundEvent
+  `6cc1cf3e` text: update to latest go-text release (v0.3.5)
+  `dee6153c` text: provide new go-text script hint (in the fork's own
+  `splitByFaces`; see the emoji presentation below for what it needed)
   `9393ca1c` (widget: text index test clustering) was taken and reverted:
-  its expectations are those of go-text v0.3.5, and this fork is still on
-  v0.3.4. The upstream commits that conflicted with this fork's changes,
-  and those this fork has in its own form (surrogate pairs in `WM_CHAR`,
-  a title-only `Configure`, the arrow collapsing a selection, a lost device
-  in `Present`, the X11 wheel, file drops), are not taken.
+  its expectations are those of go-text's segmentation (`27c1ab81`), not of
+  v0.3.5, which passes the test as it was. Upstream's segmentation
+  (`27c1ab81`, `3397eb8f`) is not taken: it would replace the fork's own
+  split by face, which keeps emoji sequences whole. Neither are the other
+  upstream commits that conflicted, nor those this fork has in its own form
+  (surrogate pairs in `WM_CHAR`, a title-only `Configure`, the arrow
+  collapsing a selection, a lost device in `Present`, the X11 wheel, file
+  drops).
 
 - `app/internal/xkb/xkb_unix.go`: non-ASCII printable keysyms are converted through
   libxkbcommon to Unicode key names instead of being dropped. With Ctrl/Super,
