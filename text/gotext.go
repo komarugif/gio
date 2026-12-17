@@ -213,6 +213,8 @@ type shaperImpl struct {
 	emojiFamily string
 	ownEmoji    *font.Face
 	ownEmojiSet bool
+	// script is the script the font map was last told of (splitByFaces).
+	script language.Script
 	// emojiImages draws emoji as pictures, nil for none; imageFace stands
 	// for them among the faces, at imageFaceIndex.
 	emojiImages    EmojiImages
@@ -425,6 +427,7 @@ func (s *shaperImpl) splitByFaces(inputs []shaping.Input, buf []shaping.Input) [
 		split = buf
 	}
 	for _, input := range inputs {
+		s.script = input.Script
 		s.fontMap.SetScript(input.Script)
 		split = s.splitByFace(input, split)
 	}
@@ -511,13 +514,29 @@ func (s *shaperImpl) resolveFaceAt(text []rune, i int) (face *font.Face, emoji b
 			}
 		}
 		// U+1F600 GRINNING FACE finds the emoji face of the query.
-		if face := s.ResolveFace('\U0001F600'); face != nil {
+		if face := s.resolveEmoji('\U0001F600'); face != nil {
 			if _, ok := face.NominalGlyph(r); ok {
 				return face, true
 			}
 		}
+		return s.resolveEmoji(r), true
 	}
-	return s.ResolveFace(r), emoji
+	return s.ResolveFace(r), false
+}
+
+// resolveEmoji resolves r, drawn as an emoji, without the script of the
+// text around it as a hint: an emoji is of no script, and with one go-text
+// prefers fonts of that script, so that a monospace query found Symbola's
+// outlines for 👋 in "Привет, мир! 👋" in place of a color emoji font. The
+// font map keeps what it resolved under each script, so an emoji resolved
+// once costs no change of the script again.
+func (s *shaperImpl) resolveEmoji(r rune) *font.Face {
+	if s.script == language.Common || s.script == 0 {
+		return s.ResolveFace(r)
+	}
+	s.fontMap.SetScript(language.Common)
+	defer s.fontMap.SetScript(s.script)
+	return s.ResolveFace(r)
 }
 
 // ownEmojiFace is the face of the emoji family, nil without one.

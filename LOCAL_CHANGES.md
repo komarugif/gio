@@ -282,6 +282,14 @@ The root go.mod selects this copy; the shared Go module cache is unchanged.
   that "👋 Привет" was drawn without its space; v0.3.5 shapes it as wide as
   it is, a gap of an emoji's width. What joins a sequence (U+200D, U+FE0F)
   is no white space and stays. `TestEmojiSpaceIsText`.
+  A character drawn as an emoji is resolved without the script hint
+  (`resolveEmoji`), which upstream's `dee6153c` gives the font map: with
+  the script of the text around it, go-text prefers fonts of that script,
+  and in a monospace query 👋 of "Привет, мир! 👋" came from Symbola, in
+  outline, instead of Noto Color Emoji. The font map keeps what it
+  resolved under each script, so this changes the script only for an
+  emoji not resolved before; shaping lines of Cyrillic and emoji took as
+  long as without it, within the noise.
 
 - Color glyphs of the COLR table (`text/colr.go`, `text/gotext.go`): go-text
   returns a `font.GlyphColor` for them, which `Shape` and `Bitmaps` skipped,
