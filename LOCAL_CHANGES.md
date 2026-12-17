@@ -275,6 +275,13 @@ The root go.mod selects this copy; the shared Go module cache is unchanged.
   keycaps and sequences such as 🙂‍↔️ fell apart into wide runs of glyphs,
   and a one-line label cut them to "…". Test: `text` `TestEmojiPresentationFace`,
   skipped without a system emoji font.
+  White space after an emoji is shaped with the text's face, not the emoji's
+  (`splitByFace`, `resolveFaceAt` telling whether a character is drawn as
+  an emoji): an emoji font's space is as wide as an emoji, 2550 units of
+  2048 in Noto Color Emoji. go-text v0.3.4 shaped that space 0 wide, so
+  that "👋 Привет" was drawn without its space; v0.3.5 shapes it as wide as
+  it is, a gap of an emoji's width. What joins a sequence (U+200D, U+FE0F)
+  is no white space and stays. `TestEmojiSpaceIsText`.
 
 - Color glyphs of the COLR table (`text/colr.go`, `text/gotext.go`): go-text
   returns a `font.GlyphColor` for them, which `Shape` and `Bitmaps` skipped,

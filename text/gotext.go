@@ -443,32 +443,53 @@ func (s *shaperImpl) splitByFace(input shaping.Input, buffer []shaping.Input) []
 		return append(buffer, input)
 	}
 	current := input
+	// emoji is whether the current run's last character that chose a face
+	// is drawn as an emoji.
+	emoji := false
 	for i := input.RunStart; i < input.RunEnd; i++ {
 		r := input.Text[i]
+		var face *font.Face
 		// Characters that do not choose a face join the current run, unless
-		// the text would be left without a face.
+		// the text would be left without a face; but white space after an
+		// emoji is text's: an emoji font's space is as wide as an emoji
+		// (Noto Color Emoji's, 2550 units of 2048), which go-text v0.3.4
+		// shaped 0 wide and v0.3.5 as wide as it is. What joins an emoji
+		// sequence (U+200D, U+FE0F) is no white space, and stays.
 		if ignoreFaceChange(r) && (current.Face != nil || i < input.RunEnd-1) {
-			continue
-		}
-		if current.Face != nil && unicode.Is(unicode.M, r) {
-			if _, ok := current.Face.NominalGlyph(r); ok {
+			if !emoji || !unicode.IsSpace(r) {
 				continue
 			}
+			if face = s.ResolveFace(r); face == nil {
+				continue
+			}
+		} else {
+			if current.Face != nil && unicode.Is(unicode.M, r) {
+				if _, ok := current.Face.NominalGlyph(r); ok {
+					continue
+				}
+			}
+			var isEmoji bool
+			face, isEmoji = s.resolveFaceAt(input.Text, i)
+			if current.Face == nil {
+				current.Face, emoji = face, isEmoji
+			}
+			if current.Face == face {
+				continue
+			}
+			emoji = isEmoji
 		}
-		face := s.resolveFaceAt(input.Text, i)
-		if current.Face == nil {
+		if face != current.Face {
+			if i != input.RunStart {
+				current.RunEnd = i
+				buffer = append(buffer, current)
+			}
+			current = input
+			current.RunStart = i
 			current.Face = face
 		}
-		if current.Face == face {
-			continue
+		if ignoreFaceChange(r) {
+			emoji = false
 		}
-		if i != input.RunStart {
-			current.RunEnd = i
-			buffer = append(buffer, current)
-		}
-		current = input
-		current.RunStart = i
-		current.Face = face
 	}
 	current.RunEnd = input.RunEnd
 	return append(buffer, current)
@@ -476,25 +497,27 @@ func (s *shaperImpl) splitByFace(input shaping.Input, buffer []shaping.Input) []
 
 // resolveFaceAt resolves the face of text[i], preferring the emoji face for
 // an emoji presentation sequence, and for what a zero-width joiner joins to
-// an emoji, as ♀ in 🤵‍♀ without U+FE0F.
-func (s *shaperImpl) resolveFaceAt(text []rune, i int) *font.Face {
+// an emoji, as ♀ in 🤵‍♀ without U+FE0F; emoji tells that text[i] is drawn
+// as an emoji, whichever face has it.
+func (s *shaperImpl) resolveFaceAt(text []rune, i int) (face *font.Face, emoji bool) {
 	r := text[i]
 	next, prev := i+1, i-1
 	sequence := (next < len(text) && (text[next] == '\uFE0F' || text[next] == '\u20E3')) || (prev >= 0 && text[prev] == '\u200D')
-	if sequence || emojiPresentation(r) {
+	emoji = sequence || emojiPresentation(r)
+	if emoji {
 		if own := s.ownEmojiFace(); own != nil {
 			if _, ok := own.NominalGlyph(r); ok {
-				return own
+				return own, true
 			}
 		}
 		// U+1F600 GRINNING FACE finds the emoji face of the query.
 		if face := s.ResolveFace('\U0001F600'); face != nil {
 			if _, ok := face.NominalGlyph(r); ok {
-				return face
+				return face, true
 			}
 		}
 	}
-	return s.ResolveFace(r)
+	return s.ResolveFace(r), emoji
 }
 
 // ownEmojiFace is the face of the emoji family, nil without one.

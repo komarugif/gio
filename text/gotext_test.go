@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"testing"
+	"unicode"
 
 	nsareg "eliasnaur.com/font/noto/sans/arabic/regular"
 	"github.com/go-text/typesetting/di"
@@ -688,5 +689,48 @@ func TestEmojiPresentationFace(t *testing.T) {
 		if split[len(split)-1].Face == emoji {
 			t.Error("a # without U+FE0F went to the emoji face")
 		}
+	}
+}
+
+// White space after an emoji is shaped with the text's face: the emoji
+// font's is as wide as an emoji (Noto Color Emoji's), and go-text v0.3.4
+// shaped it 0 wide, so that "😀 a" lost its space, v0.3.5 as wide as an
+// emoji. A joiner stays with the emoji.
+func TestEmojiSpaceIsText(t *testing.T) {
+	s := newShaperImpl(true, nil)
+	family := func(f *font.Face) string {
+		if f == nil {
+			return ""
+		}
+		name, _ := s.fontMap.FontMetadata(f.Font)
+		return name
+	}
+	text := family(s.ResolveFace(' '))
+	faceAt := func(split []shaping.Input, i int) string {
+		for _, in := range split {
+			if in.RunStart <= i && i < in.RunEnd {
+				return family(in.Face)
+			}
+		}
+		return ""
+	}
+	for _, txt := range []string{"😀 a", "a 😀 😀 a", "😀\u00a0a", "👩\u200d💻 a"} {
+		runes := []rune(txt)
+		split := s.splitByFaces([]shaping.Input{{Text: runes, RunEnd: len(runes)}}, nil)
+		for i, r := range runes {
+			if !unicode.IsSpace(r) || i == 0 || !emojiPresentation(runes[i-1]) {
+				continue
+			}
+			if before := faceAt(split, i-1); before == text {
+				t.Skipf("%q: the emoji is in the text's face, %q", txt, text)
+			}
+			if got := faceAt(split, i); got != text {
+				t.Errorf("%q: the space at %d is in %q, not in the text's %q", txt, i, got, text)
+			}
+		}
+	}
+	runes := []rune("👩\u200d💻")
+	if split := s.splitByFaces([]shaping.Input{{Text: runes, RunEnd: len(runes)}}, nil); len(split) != 1 {
+		t.Errorf("👩‍💻 split into %d runs", len(split))
 	}
 }

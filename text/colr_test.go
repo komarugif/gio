@@ -197,7 +197,7 @@ func TestEmojiFamily(t *testing.T) {
 		if _, ok := own.NominalGlyph([]rune(c.text)[0]); !ok {
 			continue
 		}
-		face := s.resolveFaceAt([]rune(c.text), 0)
+		face, _ := s.resolveFaceAt([]rune(c.text), 0)
 		if got := face == own; got != c.own {
 			t.Errorf("%q in the emoji family's face: %v, want %v", c.text, got, c.own)
 		}
