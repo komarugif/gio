@@ -223,6 +223,7 @@ type shaperImpl struct {
 	faces          []*font.Face
 	faceToIndex    map[*font.Font]int
 	faceMeta       []giofont.Font
+	appleEmoji     *font.Font
 	defaultFaces   []string
 	logger         interface {
 		Printf(format string, args ...any)
@@ -301,6 +302,9 @@ func (s *shaperImpl) addFace(f *font.Face, md giofont.Font) {
 	s.faceToIndex[f.Font] = idx
 	s.faces = append(s.faces, f)
 	s.faceMeta = append(s.faceMeta, md)
+	if font.NormalizeFamily(string(md.Typeface)) == "applecoloremoji" {
+		s.appleEmoji = f.Font
+	}
 }
 
 // splitByScript divides the inputs into new, smaller inputs on script boundaries
@@ -630,7 +634,20 @@ func (s *shaperImpl) shapeText(ppem fixed.Int26_6, lc system.Locale, txt []rune)
 		if s.imageFace != nil && input.Face == s.imageFace {
 			s.outScratchBuf = append(s.outScratchBuf, s.shapeEmojiImage(input))
 		} else if input.Face != nil {
-			s.outScratchBuf = append(s.outScratchBuf, s.shaper.Shape(input))
+			run := s.shaper.Shape(input)
+			if input.Face.Font == s.appleEmoji {
+				// Apple Color Emoji's sbix bitmaps have their bottom on the
+				// baseline. CoreText centers them 3/8 em above it. Move only
+				// the ink, leaving line metrics and advances alone.
+				for i := range run.Glyphs {
+					g := &run.Glyphs[i]
+					if g.Height < 0 && g.YBearing == -g.Height {
+						g.YBearing -= run.Size / 8
+					}
+				}
+				run.RecalculateAll()
+			}
+			s.outScratchBuf = append(s.outScratchBuf, run)
 		} else {
 			s.outScratchBuf = append(s.outScratchBuf, shaping.Output{
 				// Use the text size as the advance of the entire fake run so that

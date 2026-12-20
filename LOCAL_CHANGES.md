@@ -347,6 +347,11 @@ The root go.mod selects this copy; the shared Go module cache is unchanged.
   query is kept in `shaperImpl.query` to return to. Test: `text`
   `TestEmojiFaceInBoldAndMonospace`.
 
+- Apple Color Emoji (`text/gotext.go`): move the ink of its zero-origin
+  sbix glyphs down by 1/8 em, matching the center measured with CoreText.
+  At 32 px the bitmap spans -28 to +4 relative to the baseline. Advances,
+  line heights and emoji sprites are unchanged. Test: `TestAppleColorEmojiBaseline`.
+
 - Emoji as pictures (`text/emojiimages.go`, `WithEmojiImages`): an
   `EmojiImages` tells the emoji a text begins with and gives its picture at
   a size, as a set of sprites does. `shapeText` cuts such emoji out of the
