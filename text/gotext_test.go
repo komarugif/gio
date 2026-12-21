@@ -734,3 +734,35 @@ func TestEmojiSpaceIsText(t *testing.T) {
 		t.Errorf("👩‍💻 split into %d runs", len(split))
 	}
 }
+
+// Apple Color Emoji bitmaps straddle the baseline in CoreText even
+// though their sbix records give them a zero vertical origin.
+func TestAppleColorEmojiBaseline(t *testing.T) {
+	s := newShaperImpl(true, nil)
+	face := s.ResolveFace('😀')
+	if face == nil || font.NormalizeFamily(face.Describe().Family) != "applecoloremoji" {
+		t.Skip("Apple Color Emoji not available")
+	}
+	for _, size := range []int{16, 24, 32, 64} {
+		ppem := fixed.I(size)
+		doc := s.LayoutString(Parameters{PxPerEm: ppem, MaxWidth: 1000}, "A😀B")
+		found := false
+		for _, run := range doc.lines[0].runs {
+			if run.face == nil || run.face.Font != face.Font {
+				continue
+			}
+			for _, g := range run.Glyphs {
+				if g.advance == 0 {
+					continue
+				}
+				found = true
+				if center := (g.bounds.Min.Y + g.bounds.Max.Y) / 2; center != -ppem*3/8 {
+					t.Errorf("%d px: emoji center %v, want %v", size, center, -ppem*3/8)
+				}
+			}
+		}
+		if !found {
+			t.Fatal("missing emoji in mixed text")
+		}
+	}
+}
