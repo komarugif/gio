@@ -3,6 +3,11 @@
 Base: gioui.org v0.10.2, copied from the project's installed dependency.
 The root go.mod selects this copy; the shared Go module cache is unchanged.
 
+- `internal/gl/gl_js.go`: reuse the WebGL staging ArrayBuffer for uploads
+  that fit. An ArrayBuffer exposes its capacity as `byteLength`, while
+  `js.Value.Length` reads the missing `length` property. The Uint8Array
+  view still covers only the bytes of the current upload.
+
 - Upstream commits after v0.10.2, taken in December 2026 up to `e415f053`
   (upstream's main of 16 December) where they applied with no conflict, by
   `git cherry-pick -x`, so each carries its upstream hash:

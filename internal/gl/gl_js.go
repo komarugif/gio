@@ -722,7 +722,7 @@ func (f *Functions) resizeByteBuffer(n int) {
 	if n == 0 {
 		return
 	}
-	if !f.arrayBuf.IsUndefined() && f.arrayBuf.Length() >= n {
+	if !f.arrayBuf.IsUndefined() && f.arrayBuf.Get("byteLength").Int() >= n {
 		return
 	}
 	f.arrayBuf = js.Global().Get("ArrayBuffer").New(n)
