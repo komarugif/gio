@@ -21,7 +21,6 @@ import (
 	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
-	"gioui.org/io/system"
 	"gioui.org/io/transfer"
 	"gioui.org/unit"
 )
@@ -39,15 +38,18 @@ const (
 )
 
 type window struct {
-	window                js.Value
-	document              js.Value
-	head                  js.Value
-	clipboard             js.Value
-	cnv                   js.Value
-	tarea                 js.Value
-	w                     *callbacks
-	redraw                js.Func
-	clipboardCallback     js.Func
+	host             js.Value
+	primary, closing bool
+	animationID      js.Value
+	window           js.Value
+	document         js.Value
+	head             js.Value
+	clipboard        js.Value
+	cnv              js.Value
+	tarea            js.Value
+	w                *callbacks
+	redraw           js.Func
+
 	requestAnimationFrame js.Value
 	browserHistory        js.Value
 	visualViewport        js.Value
@@ -74,9 +76,7 @@ func newWindow(win *callbacks, options []Option) {
 	doc := js.Global().Get("document")
 	cont := getContainer(doc)
 	cnv := createCanvas(doc)
-	cont.Call("appendChild", cnv)
 	tarea := createTextArea(doc)
-	cont.Call("appendChild", tarea)
 	w := &window{
 		cnv:       cnv,
 		document:  doc,
@@ -88,6 +88,12 @@ func newWindow(win *callbacks, options []Option) {
 		w:         win,
 		composing: -1,
 	}
+	w.attachHost(cont)
+	if w.host.Truthy() {
+		cont = w.host
+	}
+	cont.Call("appendChild", cnv)
+	cont.Call("appendChild", tarea)
 	w.w.SetDriver(w)
 	w.requestAnimationFrame = w.window.Get("requestAnimationFrame")
 	w.browserHistory = w.window.Get("history")
@@ -99,21 +105,14 @@ func newWindow(win *callbacks, options []Option) {
 		w.screenOrientation = screen.Get("orientation")
 	}
 	w.redraw = w.funcOf(func(this js.Value, args []js.Value) interface{} {
+		w.animRequested = false
 		w.draw(false)
 		return nil
 	})
-	w.clipboardCallback = w.funcOf(func(this js.Value, args []js.Value) interface{} {
-		content := args[0].String()
-		w.processEvent(transfer.DataEvent{
-			Type: "application/text",
-			Open: func() io.ReadCloser {
-				return io.NopCloser(strings.NewReader(content))
-			},
-		})
-		return nil
-	})
 	w.addEventListeners()
-	w.addHistory()
+	if !w.host.Truthy() || w.primary {
+		w.addHistory()
+	}
 
 	w.Configure(options)
 	w.blur()
@@ -165,12 +164,17 @@ func createCanvas(doc js.Value) js.Value {
 }
 
 func (w *window) cleanup() {
+	if w.animRequested {
+		w.window.Call("cancelAnimationFrame", w.animationID)
+	}
 	// Cleanup in the opposite order of
 	// construction.
 	for i := len(w.cleanfuncs) - 1; i >= 0; i-- {
 		w.cleanfuncs[i]()
 	}
 	w.cleanfuncs = nil
+	w.cnv.Call("remove")
+	w.tarea.Call("remove")
 }
 
 func (w *window) addEventListeners() {
@@ -195,11 +199,14 @@ func (w *window) addEventListeners() {
 		w.draw(true)
 		return nil
 	})
-	w.addEventListener(w.window, "contextmenu", func(this js.Value, args []js.Value) interface{} {
+	w.addEventListener(w.cnv, "contextmenu", func(this js.Value, args []js.Value) interface{} {
 		args[0].Call("preventDefault")
 		return nil
 	})
 	w.addEventListener(w.window, "popstate", func(this js.Value, args []js.Value) interface{} {
+		if w.host.Truthy() && !w.primary {
+			return nil
+		}
 		if w.processEvent(key.Event{Name: key.NameBack}) {
 			return w.browserHistory.Call("forward")
 		}
@@ -269,6 +276,9 @@ func (w *window) addEventListeners() {
 		return nil
 	})
 	w.addEventListener(w.tarea, "focus", func(this js.Value, args []js.Value) interface{} {
+		if w.host.Truthy() {
+			return nil
+		}
 		w.config.Focused = true
 		w.processEvent(ConfigEvent{Config: w.config})
 		return nil
@@ -281,9 +291,11 @@ func (w *window) addEventListeners() {
 			w.composing = -1
 		}
 
-		w.config.Focused = false
 		w.lastCursor = 0 // Reset cursor tracking on blur
-		w.processEvent(ConfigEvent{Config: w.config})
+		if !w.host.Truthy() {
+			w.config.Focused = false
+			w.processEvent(ConfigEvent{Config: w.config})
+		}
 		w.blur()
 		return nil
 	})
@@ -517,8 +529,10 @@ func (w *window) blur() {
 }
 
 func (w *window) focus() {
-	w.tarea.Call("focus")
 	w.requestFocus = true
+	if !w.host.Truthy() || w.host.Get("gioFocused").Bool() {
+		w.tarea.Call("focus")
+	}
 }
 
 func (w *window) keyboard(hint key.InputHint) {
@@ -612,11 +626,13 @@ func (w *window) processEvent(e event.Event) bool {
 
 func (w *window) Event() event.Event {
 	for {
+		if w.closing {
+			w.cleanup()
+			w.processEvent(JSViewEvent{})
+			w.processEvent(DestroyEvent{})
+		}
 		evt, ok := w.w.nextEvent()
 		if ok {
-			if _, destroy := evt.(DestroyEvent); destroy {
-				w.cleanup()
-			}
 			return evt
 		}
 		<-w.wakeups
@@ -840,9 +856,14 @@ func (w *window) EditorStateChanged(old, new editorState) {
 	// Move DOM element to position the caret.
 	if old.Selection.Caret != new.Selection.Caret || old.Selection.Transform != new.Selection.Transform {
 		pos := new.Selection.Transform.Transform(new.Selection.Caret.Pos.Add(f32.Pt(0, new.Selection.Caret.Descent)))
-		bounds := w.cnv.Call("getBoundingClientRect")
-		left := bounds.Get("left").Float() + float64(pos.X)/float64(w.scale)
-		top := bounds.Get("top").Float() + float64(pos.Y-new.Selection.Caret.Ascent)/float64(w.scale)
+		left := float64(pos.X) / float64(w.scale)
+		top := float64(pos.Y-new.Selection.Caret.Ascent) / float64(w.scale)
+		// A managed textarea is already positioned relative to its canvas.
+		if !w.host.Truthy() {
+			bounds := w.cnv.Call("getBoundingClientRect")
+			left += bounds.Get("left").Float()
+			top += bounds.Get("top").Float()
+		}
 		height := float64(new.Selection.Caret.Ascent+new.Selection.Caret.Descent) / float64(w.scale)
 
 		style := w.tarea.Get("style")
@@ -857,7 +878,7 @@ func (w *window) SetAnimating(anim bool) {
 	w.animating = anim
 	if anim && !w.animRequested {
 		w.animRequested = true
-		w.requestAnimationFrame.Invoke(w.redraw)
+		w.animationID = w.requestAnimationFrame.Invoke(w.redraw)
 	}
 }
 
@@ -866,7 +887,22 @@ func (w *window) ReadClipboard(types []string) {
 		return
 	}
 	if w.clipboard.Get("readText").Truthy() {
-		w.clipboard.Call("readText").Call("then", w.clipboardCallback)
+		var done js.Func
+		done = js.FuncOf(func(this js.Value, args []js.Value) interface{} {
+			defer done.Release()
+			if w.closing || args[0].Type() != js.TypeString {
+				return nil
+			}
+			content := args[0].String()
+			w.processEvent(transfer.DataEvent{
+				Type: "application/text",
+				Open: func() io.ReadCloser {
+					return io.NopCloser(strings.NewReader(content))
+				},
+			})
+			return nil
+		})
+		w.clipboard.Call("readText").Call("then", done, done)
 	}
 }
 
@@ -881,6 +917,10 @@ func (w *window) WriteClipboard(mime string, s []byte) {
 }
 
 func (w *window) Configure(options []Option) {
+	if w.host.Truthy() {
+		w.configureHost(options)
+		return
+	}
 	prev := w.config
 	cnf := w.config
 	cnf.apply(unit.Metric{}, options)
@@ -907,8 +947,6 @@ func (w *window) Configure(options []Option) {
 	}
 	w.processEvent(ConfigEvent{Config: w.config})
 }
-
-func (w *window) Perform(system.Action) {}
 
 var webCursor = [...]string{
 	pointer.CursorDefault:                  "default",
@@ -967,6 +1005,9 @@ func (w *window) SetInputHint(mode key.InputHint) {
 
 func (w *window) resize() {
 	w.scale = float32(w.window.Get("devicePixelRatio").Float())
+	if w.config.Mode == Minimized {
+		return
+	}
 
 	rect := w.cnv.Call("getBoundingClientRect")
 	size := image.Point{
@@ -978,7 +1019,7 @@ func (w *window) resize() {
 		w.processEvent(ConfigEvent{Config: w.config})
 	}
 
-	if vx, vy := w.visualViewport.Get("width"), w.visualViewport.Get("height"); !vx.IsUndefined() && !vy.IsUndefined() {
+	if vx, vy := w.visualViewport.Get("width"), w.visualViewport.Get("height"); (!w.host.Truthy() || w.primary) && !vx.IsUndefined() && !vy.IsUndefined() {
 		w.inset.X = float32(w.config.Size.X) - float32(vx.Float())*w.scale
 		w.inset.Y = float32(w.config.Size.Y) - float32(vy.Float())*w.scale
 	}
@@ -987,19 +1028,22 @@ func (w *window) resize() {
 		return
 	}
 
-	w.cnv.Set("width", w.config.Size.X)
-	w.cnv.Set("height", w.config.Size.Y)
+	if w.cnv.Get("width").Int() != size.X || w.cnv.Get("height").Int() != size.Y {
+		w.cnv.Set("width", size.X)
+		w.cnv.Set("height", size.Y)
+	}
 }
 
 func (w *window) draw(sync bool) {
-	if w.contextStatus == contextStatusLost {
+	if w.closing || w.config.Mode == Minimized || w.contextStatus == contextStatusLost {
 		return
 	}
 	anim := w.animating
-	w.animRequested = anim
-	if anim {
-		w.requestAnimationFrame.Invoke(w.redraw)
-	} else if !sync {
+	if anim && !w.animRequested {
+		w.animRequested = true
+		w.animationID = w.requestAnimationFrame.Invoke(w.redraw)
+	}
+	if !anim && !sync {
 		return
 	}
 	size, insets, metric := w.getConfig()

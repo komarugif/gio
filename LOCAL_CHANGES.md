@@ -1168,3 +1168,12 @@ Run the focused check from the project root:
   (`semantic.LabelOp` beside its `semantic.Editor`). The editor pushes
   its own area in `Layout`, so nothing outside could name it; the
   messenger sets it to the field's hint or title. `TestEditorLabel`.
+
+- `app/os_js.go`, `app/windowhost_js.go`: let a page supply individual
+  window containers through `#giowindow.gioCreateWindow()`. Each content
+  element exposes `gioPrimary`, `gioMode`, `gioFocused`, `gioConfigure`
+  (CSS pixels), `gioPerform` and `gioDispose`. It dispatches `giochange`
+  for geometry, focus and mode changes, and `gioclose` for the close button.
+  Each driver delivers its own view and destroy events, removes its canvas,
+  cancels animation callbacks and releases DOM listeners on close. A page
+  without the hook continues to use a viewport-sized canvas.
