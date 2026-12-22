@@ -1213,3 +1213,10 @@ Run the focused check from the project root:
   (golang/go#83042): the messenger's emoji picker, scrolled, reached it.
   The answer is the same everywhere. To be dropped with Go 1.28.
   `TestPointerOverAreaWithoutHandler`, run with `GOOS=js GOARCH=wasm`.
+
+- `app/gl_js.go` (`newContext`): the canvas is not `desynchronized`. When
+  Chrome's GPU process ends, as when a driver fails, the page's contexts are
+  lost and restored, and Gio draws on; but Chrome 159 never puts such a canvas
+  on the page again, and the window stays blank. A canvas with the page's
+  elements over and under it gets little of the low latency anyway. To check:
+  kill the process of `--type=gpu-process` with a window open.

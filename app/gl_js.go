@@ -18,9 +18,8 @@ type glContext struct {
 
 func newContext(w *window) (*glContext, error) {
 	args := map[string]interface{}{
-		// Enable low latency rendering.
-		// See https://developers.google.com/web/updates/2019/05/desynchronized.
-		"desynchronized":        true,
+		// Not "desynchronized": Chrome shows nothing of such a canvas once
+		// its context was lost and restored.
 		"preserveDrawingBuffer": true,
 	}
 	ctx := w.cnv.Call("getContext", "webgl2", args)
