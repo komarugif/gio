@@ -79,8 +79,10 @@ type drawOps struct {
 	transStack   []f32.Affine2D
 	layers       []opacityLayer
 	opacityStack []int
-	// masks counts the open masks of paint.PushMask in the innermost layer.
-	masks int
+	// masks counts the open masks of paint.PushMask in the innermost layer,
+	// and windowMasks those of paint.PushWindowMask.
+	masks       int
+	windowMasks int
 	// vertCache holds the vertices of the paths built in the frame, and
 	// is the frame's shared buffer of paths; prevVertCache is the one of
 	// the frame before.
@@ -708,16 +710,20 @@ var maskBlend = driver.BlendDesc{
 
 // maskPipelines are the pipelines of the operations of paint.PushMask, for
 // colors and linear gradients, created when a frame first masks a layer.
-// They draw into layers only, so only in the format of a layer.
+// Those of the window draw into its own format, the others into a layer's.
 type maskPipelines struct {
 	vsSrc     shader.Sources
 	fsSrc     [3]shader.Sources
 	uniforms  [3][]byte
-	pipelines [2]*pipeline
+	pipelines [2][2]*pipeline
 }
 
-func (m *maskPipelines) get(b driver.Device, mat materialType) *pipeline {
-	if p := m.pipelines[mat]; p != nil {
+func (m *maskPipelines) get(b driver.Device, mat materialType, fbo bool) *pipeline {
+	idx, format := 0, driver.TextureFormatOutput
+	if fbo {
+		idx, format = 1, driver.TextureFormatSRGBA
+	}
+	if p := m.pipelines[idx][mat]; p != nil {
 		return p
 	}
 	vsh, err := b.NewVertexShader(m.vsSrc)
@@ -725,19 +731,21 @@ func (m *maskPipelines) get(b driver.Device, mat materialType) *pipeline {
 		panic(err)
 	}
 	defer vsh.Release()
-	p, err := newColorPipeline(b, vsh, m.fsSrc[mat], m.uniforms[mat], maskBlend, driver.TextureFormatSRGBA)
+	p, err := newColorPipeline(b, vsh, m.fsSrc[mat], m.uniforms[mat], maskBlend, format)
 	if err != nil {
 		panic(err)
 	}
-	m.pipelines[mat] = p
+	m.pipelines[idx][mat] = p
 	return p
 }
 
 func (m *maskPipelines) release() {
-	for i, p := range m.pipelines {
-		if p != nil {
-			p.Release()
-			m.pipelines[i] = nil
+	for i := range m.pipelines {
+		for j, p := range m.pipelines[i] {
+			if p != nil {
+				p.Release()
+				m.pipelines[i][j] = nil
+			}
 		}
 	}
 }
@@ -1124,7 +1132,7 @@ func (d *drawOps) reset(viewport image.Point) {
 	d.transStack = d.transStack[:0]
 	d.layers = d.layers[:0]
 	d.opacityStack = d.opacityStack[:0]
-	d.masks = 0
+	d.masks, d.windowMasks = 0, 0
 }
 
 func (d *drawOps) collect(root *op.Ops, viewport image.Point) {
@@ -1361,9 +1369,15 @@ loop:
 				d.addLayerClip(c)
 			}
 		case ops.TypePushMask:
-			d.masks++
+			if encOp.Data[1] != 0 {
+				d.windowMasks++
+			} else {
+				d.masks++
+			}
 		case ops.TypePopMask:
-			if d.masks > 0 {
+			if encOp.Data[1] != 0 {
+				d.windowMasks = max(0, d.windowMasks-1)
+			} else if d.masks > 0 {
 				d.masks--
 			}
 
@@ -1461,17 +1475,20 @@ loop:
 			}
 
 			bounds := cl.Round()
-			if d.masks > 0 {
+			if d.masks > 0 || d.windowMasks > 0 {
 				// A mask covers only what its layer drew so far, and does not
-				// extend the layer, nor reach what is outside of layers.
+				// extend the layer, nor reach what is outside of layers; that
+				// of the window reaches nothing else.
 				n := len(d.opacityStack)
-				if n == 0 || state.matType == materialTexture {
+				if (n == 0) != (d.windowMasks > 0) || state.matType == materialTexture {
 					if clipData != nil {
 						state.cpath = state.cpath.parent
 					}
 					continue
 				}
-				bounds = bounds.Intersect(d.layers[d.opacityStack[n-1]].clip)
+				if n > 0 {
+					bounds = bounds.Intersect(d.layers[d.opacityStack[n-1]].clip)
+				}
 				if bounds.Empty() {
 					if clipData != nil {
 						state.cpath = state.cpath.parent
@@ -1655,7 +1672,7 @@ func (r *renderer) drawOps(isFBO bool, opOff, viewport image.Point, ops []imageO
 // pipeline returns the pipeline that draws material mat, to a layer if fbo.
 func (b *blitter) pipeline(mat materialType, mask, fbo bool) *pipeline {
 	if mask {
-		return b.mask.get(b.ctx, mat)
+		return b.mask.get(b.ctx, mat, fbo)
 	}
 	fboIdx := 0
 	if fbo {

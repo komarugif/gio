@@ -686,3 +686,31 @@ func TestMask(t *testing.T) {
 		}
 	})
 }
+
+// A mask of the window clears what the window drew, and only where it is
+// not in a layer.
+func TestWindowMask(t *testing.T) {
+	blue := color.NRGBA{B: 255, A: 255}
+	run(t, func(ops *op.Ops) {
+		paint.FillShape(ops, blue, clip.Rect{Max: image.Pt(128, 128)}.Op())
+		m := paint.PushWindowMask(ops)
+		paint.FillShape(ops, color.NRGBA{}, clip.Rect{Max: image.Pt(64, 64)}.Op())
+		paint.FillShape(ops, color.NRGBA{}, clip.Ellipse{Min: image.Pt(64, 64), Max: image.Pt(128, 128)}.Op(ops))
+		m.Pop()
+		// Drawn after the mask, unmasked.
+		paint.FillShape(ops, red, clip.Rect{Max: image.Pt(16, 16)}.Op())
+		layer := paint.PushOpacity(ops, 1)
+		paint.FillShape(ops, blue, clip.Rect{Min: image.Pt(0, 96), Max: image.Pt(32, 128)}.Op())
+		m = paint.PushWindowMask(ops)
+		paint.FillShape(ops, color.NRGBA{}, clip.Rect{Max: image.Pt(128, 128)}.Op())
+		m.Pop()
+		layer.Pop()
+	}, func(r result) {
+		r.expect(8, 8, colornames.Red)
+		r.expect(40, 40, color.RGBA{})
+		r.expect(96, 96, color.RGBA{})
+		r.expect(65, 65, colornames.Blue)
+		r.expect(100, 10, colornames.Blue)
+		r.expect(8, 120, colornames.Blue)
+	})
+}

@@ -276,6 +276,16 @@ The root go.mod selects this copy; the shared Go module cache is unchanged.
     llvmpipe through EGL (OpenGL ES) and through Vulkan (lavapipe); D3D11 and
     Metal not run.
 
+- Masks of the window itself (`paint.PushWindowMask`), for the messenger in a
+  browser: the canvas is cleared over a `<video>` of the page under it, and
+  the controls are drawn over the hole.
+  - `internal/ops/ops.go`, `op/paint/paint.go`: a byte more in `TypePushMask`
+    and `TypePopMask` tells such a mask. `PushMask` is as it was: outside of
+    layers it does nothing. `PushWindowMask` does nothing inside a layer.
+  - `gpu/gpu.go`, `gpu/path.go`: `maskPipelines` keeps pipelines for the
+    window's format beside those for a layer's, made when first used.
+  - Test: `gpu/internal/rendertest` `TestWindowMask`. D3D11 and Metal not run.
+
 - A new X11 window is set up completely before it is published
   (`app/os_x11.go`, `app/window.go`). `Run` runs on the caller's goroutine
   (see above), so `Window.Option` from another goroutine, such as setting a

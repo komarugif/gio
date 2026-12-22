@@ -225,6 +225,7 @@ type MaskStack struct {
 	ops     *ops.Ops
 	id      ops.StackID
 	macroID uint32
+	window  bool
 }
 
 // PushMask makes the paint operations until [MaskStack.Pop] mask the
@@ -241,14 +242,32 @@ type MaskStack struct {
 // layer the paint operations of a mask are ignored. A layer pushed inside the
 // mask is not part of it: it is drawn as content of the masked layer.
 func PushMask(o *op.Ops) MaskStack {
+	return pushMask(o, false)
+}
+
+// PushWindowMask is [PushMask] for the window itself: what it drew so far
+// outside of layers is masked, down to nothing under a clear brush. Where the
+// window lets through what is under it, that shows there: a video of the page
+// under the canvas of a browser. Inside a layer it is ignored.
+func PushWindowMask(o *op.Ops) MaskStack {
+	return pushMask(o, true)
+}
+
+func pushMask(o *op.Ops, window bool) MaskStack {
 	id, macroID := ops.PushOp(&o.Internal, ops.MaskStack)
 	data := ops.Write(&o.Internal, ops.TypePushMaskLen)
 	data[0] = byte(ops.TypePushMask)
-	return MaskStack{ops: &o.Internal, id: id, macroID: macroID}
+	if window {
+		data[1] = 1
+	}
+	return MaskStack{ops: &o.Internal, id: id, macroID: macroID, window: window}
 }
 
 func (m MaskStack) Pop() {
 	ops.PopOp(m.ops, ops.MaskStack, m.id, m.macroID)
 	data := ops.Write(m.ops, ops.TypePopMaskLen)
 	data[0] = byte(ops.TypePopMask)
+	if m.window {
+		data[1] = 1
+	}
 }

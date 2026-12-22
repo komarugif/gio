@@ -429,7 +429,7 @@ func (c *coverer) cover(mat materialType, mask, isFBO bool, col f32color.RGBA, c
 // isFBO.
 func (c *coverer) pipeline(mat materialType, mask, isFBO bool) *pipeline {
 	if mask {
-		return c.mask.get(c.ctx, mat)
+		return c.mask.get(c.ctx, mat, isFBO)
 	}
 	fboIdx := 0
 	if isFBO {

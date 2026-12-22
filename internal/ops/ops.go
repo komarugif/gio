@@ -133,8 +133,8 @@ const (
 	TypePopTransformLen     = 1
 	TypePushOpacityLen      = 1 + 4 + 4
 	TypePopOpacityLen       = 1
-	TypePushMaskLen         = 1
-	TypePopMaskLen          = 1
+	TypePushMaskLen         = 1 + 1
+	TypePopMaskLen          = 1 + 1
 	TypeRedrawLen           = 1 + 8
 	TypeImageLen            = 1 + 1
 	TypePaintLen            = 1
