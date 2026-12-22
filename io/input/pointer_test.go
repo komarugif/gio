@@ -1423,6 +1423,34 @@ func TestPointerScrollDoesNotTrackPointer(t *testing.T) {
 	}
 }
 
+// TestPointerOverAreaWithoutHandler moves, presses and scrolls over an area no
+// handler is in, in a window of more handlers than one table of a map holds.
+// On wasm looking up the area's nil tag trapped (golang/go#83042).
+func TestPointerOverAreaWithoutHandler(t *testing.T) {
+	// The seeds of maps are random: one map could get away with it.
+	for range 8 {
+		var ops op.Ops
+		var r Router
+		handlers := make([]int, 2000)
+		for i := range handlers {
+			events(&r, -1, pointer.Filter{Target: &handlers[i], Kinds: pointer.Move})
+			area := clip.Rect(image.Rect(0, 0, 10, 10)).Push(&ops)
+			event.Op(&ops, &handlers[i])
+			area.Pop()
+		}
+		clip.Rect(image.Rect(20, 20, 30, 30)).Push(&ops).Pop()
+		r.Frame(&ops)
+		at := f32.Pt(25, 25)
+		r.Queue(
+			pointer.Event{Kind: pointer.Move, Position: at},
+			pointer.Event{Kind: pointer.Scroll, Position: at, Scroll: f32.Pt(0, 10)},
+			pointer.Event{Kind: pointer.Press, Position: at},
+			pointer.Event{Kind: pointer.Release, Position: at},
+		)
+		r.Frame(&ops)
+	}
+}
+
 func TestPointerBlurLayer(t *testing.T) {
 	below, blurred, after := new(int), new(int), new(int)
 	var ops op.Ops

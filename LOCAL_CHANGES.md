@@ -1205,3 +1205,11 @@ Run the focused check from the project root:
   these waits took 10.5 s of three minutes, up to 0.5 s each. The float
   format is checked when the backend is made, and the others are renderable
   by the standard. Other platforms check each texture as before.
+
+- `io/input/pointer.go`, `io/input/key.go` (`handlerOf`): a nil tag, that of
+  an area without a handler or of no focus, is not looked up in the map of
+  handlers. On wasm before Go 1.28 such a lookup traps with "memory access
+  out of bounds" once the map has split into tables, at about 900 handlers
+  (golang/go#83042): the messenger's emoji picker, scrolled, reached it.
+  The answer is the same everywhere. To be dropped with Go 1.28.
+  `TestPointerOverAreaWithoutHandler`, run with `GOOS=js GOARCH=wasm`.

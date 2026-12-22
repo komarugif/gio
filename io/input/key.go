@@ -81,7 +81,7 @@ func (s keyState) InputState() (keyState, TextInputState) {
 // InputHint returns the input hint from the focused handler and whether it was
 // changed since the last call.
 func (q *keyQueue) InputHint(handlers map[event.Tag]*handler, state keyState) (key.InputHint, bool) {
-	focused, ok := handlers[state.focus]
+	focused, ok := handlerOf(handlers, state.focus)
 	if !ok {
 		return q.hint, false
 	}

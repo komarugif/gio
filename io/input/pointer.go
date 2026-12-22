@@ -699,7 +699,7 @@ func (q *pointerQueue) Deliver(handlers map[event.Tag]*handler, areaIdx int, e p
 	for idx != -1 {
 		n := &q.hitTree[idx]
 		idx = n.next
-		h, ok := handlers[n.tag]
+		h, ok := handlerOf(handlers, n.tag)
 		if !ok || !h.filter.pointer.Matches(e) {
 			continue
 		}
@@ -788,11 +788,23 @@ func (q *pointerQueue) Push(handlers map[event.Tag]*handler, state pointerState,
 	return state, evts
 }
 
+// handlerOf returns the handler of a tag. An area without a handler has no
+// tag, and a nil tag is not looked up: before Go 1.28 a nil interface hashes
+// to all 64 bits of the map's seed on wasm, where maps take 32, and a lookup
+// in a map of more than one table reads outside the memory (golang/go#83042).
+func handlerOf(handlers map[event.Tag]*handler, tag event.Tag) (*handler, bool) {
+	if tag == nil {
+		return nil, false
+	}
+	h, ok := handlers[tag]
+	return h, ok
+}
+
 // deliverScrollEvent delivers scroll events to the handlers hit by the event coordinate.
 func (q *pointerQueue) deliverScrollEvent(handlers map[event.Tag]*handler, evts []taggedEvent, e pointer.Event) []taggedEvent {
 	var hits []event.Tag
 	q.hitTest(e.Position, func(n *hitNode) bool {
-		if _, ok := handlers[n.tag]; ok {
+		if _, ok := handlerOf(handlers, n.tag); ok {
 			hits = addHandler(hits, n.tag)
 		}
 		return true
@@ -838,7 +850,7 @@ func (q *pointerQueue) deliverEnterLeaveEvents(handlers map[event.Tag]*handler, 
 			transSrc = &handlers[p.dataSource].filter.pointer
 		}
 		cursor = q.hitTest(e.Position, func(n *hitNode) bool {
-			h, ok := handlers[n.tag]
+			h, ok := handlerOf(handlers, n.tag)
 			if !ok {
 				return true
 			}
