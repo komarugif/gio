@@ -91,11 +91,16 @@ func (w *window) configureHost(options []Option) {
 		"title": c.Title, "mode": c.Mode.String(), "topMost": c.TopMost,
 		"minWidth": float64(c.MinSize.X) / scale, "minHeight": float64(c.MinSize.Y) / scale,
 		"maxWidth": float64(c.MaxSize.X) / scale, "maxHeight": float64(c.MaxSize.Y) / scale,
+		"transparent": c.Transparent, "blur": c.Transparent && c.BlurBehind,
 	}
 	if c.Size != w.config.Size {
 		opts["width"], opts["height"] = float64(c.Size.X)/scale, float64(c.Size.Y)/scale
 	}
 	w.host.Call("gioConfigure", opts)
+	// A host that cannot blur says so.
+	if blurs := w.host.Get("gioBlurs"); blurs.Type() == js.TypeBoolean && !blurs.Bool() {
+		c.BlurBehind = false
+	}
 	c.Size = w.config.Size
 	w.config = c
 	w.readHost()

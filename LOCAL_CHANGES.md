@@ -1190,7 +1190,10 @@ Run the focused check from the project root:
   (CSS pixels), `gioPerform` and `gioDispose`. It dispatches `giochange`
   for geometry, focus and mode changes, and `gioclose` for the close button.
   Each driver delivers its own view and destroy events, removes its canvas,
-  cancels animation callbacks and releases DOM listeners on close. A page
+  cancels animation callbacks and releases DOM listeners on close.
+  `gioConfigure` is told whether the window is `transparent` and is to have
+  what is behind it blurred (`blur`); a page that cannot blur sets
+  `gioBlurs` to false on the element, and `Config.BlurBehind` reads so. A page
   without the hook continues to use a viewport-sized canvas.
 
 - `gpu/internal/opengl/opengl.go` (`texture.ensureFBO`): in a browser a
