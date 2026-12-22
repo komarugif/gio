@@ -80,9 +80,10 @@ type drawOps struct {
 	layers       []opacityLayer
 	opacityStack []int
 	// masks counts the open masks of paint.PushMask in the innermost layer,
-	// and windowMasks those of paint.PushWindowMask.
+	// and windowMasks those of paint.PushWindowMask: whether each is made
+	// (paint.WindowHole).
 	masks       int
-	windowMasks int
+	windowMasks []bool
 	// vertCache holds the vertices of the paths built in the frame, and
 	// is the frame's shared buffer of paths; prevVertCache is the one of
 	// the frame before.
@@ -1132,7 +1133,7 @@ func (d *drawOps) reset(viewport image.Point) {
 	d.transStack = d.transStack[:0]
 	d.layers = d.layers[:0]
 	d.opacityStack = d.opacityStack[:0]
-	d.masks, d.windowMasks = 0, 0
+	d.masks, d.windowMasks = 0, d.windowMasks[:0]
 }
 
 func (d *drawOps) collect(root *op.Ops, viewport image.Point) {
@@ -1145,6 +1146,31 @@ func (d *drawOps) collect(root *op.Ops, viewport image.Point) {
 	}
 	d.reader.Reset(ops)
 	d.collectOps(&d.reader, viewf)
+}
+
+// windowHole is a paint.WindowHole.
+type windowHole interface {
+	OpenHole(min, max f32.Point, visible image.Rectangle) bool
+}
+
+// holeOpens tells whether the mask of the window op starts is made: any but
+// that of a paint.WindowHole is.
+func (d *drawOps) holeOpens(state *drawState, op ops.EncodedOp, viewport f32.Rectangle) bool {
+	hole, ok := op.Refs[0].(windowHole)
+	if !ok || len(d.opacityStack) > 0 {
+		return true
+	}
+	bo := binary.LittleEndian
+	w, h := float32(bo.Uint32(op.Data[2:])), float32(bo.Uint32(op.Data[6:]))
+	at := f32.Rectangle{Min: state.t.Transform(f32.Point{}), Max: state.t.Transform(f32.Pt(w, h))}.Canon()
+	visible := viewport.Intersect(at)
+	if state.cpath != nil {
+		visible = state.cpath.intersect.Intersect(visible)
+	}
+	if visible.Empty() {
+		return hole.OpenHole(at.Min, at.Max, image.Rectangle{})
+	}
+	return hole.OpenHole(at.Min, at.Max, visible.Round())
 }
 
 // buildPaths draws the paths new in the frame from the frame's shared
@@ -1370,13 +1396,15 @@ loop:
 			}
 		case ops.TypePushMask:
 			if encOp.Data[1] != 0 {
-				d.windowMasks++
+				d.windowMasks = append(d.windowMasks, d.holeOpens(&state, encOp, viewport))
 			} else {
 				d.masks++
 			}
 		case ops.TypePopMask:
 			if encOp.Data[1] != 0 {
-				d.windowMasks = max(0, d.windowMasks-1)
+				if n := len(d.windowMasks); n > 0 {
+					d.windowMasks = d.windowMasks[:n-1]
+				}
 			} else if d.masks > 0 {
 				d.masks--
 			}
@@ -1475,12 +1503,13 @@ loop:
 			}
 
 			bounds := cl.Round()
-			if d.masks > 0 || d.windowMasks > 0 {
+			window := len(d.windowMasks) > 0
+			if d.masks > 0 || window {
 				// A mask covers only what its layer drew so far, and does not
 				// extend the layer, nor reach what is outside of layers; that
 				// of the window reaches nothing else.
 				n := len(d.opacityStack)
-				if (n == 0) != (d.windowMasks > 0) || state.matType == materialTexture {
+				if (n == 0) != window || window && !d.windowMasks[len(d.windowMasks)-1] || state.matType == materialTexture {
 					if clipData != nil {
 						state.cpath = state.cpath.parent
 					}

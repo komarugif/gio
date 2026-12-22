@@ -714,3 +714,50 @@ func TestWindowMask(t *testing.T) {
 		r.expect(8, 120, colornames.Blue)
 	})
 }
+
+// holeProbe opens a hole or not, and keeps where it was asked for.
+type holeProbe struct {
+	open     bool
+	min, max f32.Point
+	visible  image.Rectangle
+	asked    int
+}
+
+func (h *holeProbe) OpenHole(min, max f32.Point, visible image.Rectangle) bool {
+	h.min, h.max, h.visible = min, max, visible
+	h.asked++
+	return h.open
+}
+
+func TestWindowHole(t *testing.T) {
+	blue := color.NRGBA{B: 255, A: 255}
+	opened, closed, layered := &holeProbe{open: true}, &holeProbe{}, &holeProbe{open: true}
+	hole := func(ops *op.Ops, at image.Point, h *holeProbe) {
+		defer op.Offset(at).Push(ops).Pop()
+		m := paint.PushWindowHole(ops, image.Pt(40, 40), h)
+		paint.FillShape(ops, color.NRGBA{}, clip.Rect{Max: image.Pt(40, 40)}.Op())
+		m.Pop()
+	}
+	run(t, func(ops *op.Ops) {
+		paint.FillShape(ops, blue, clip.Rect{Max: image.Pt(128, 128)}.Op())
+		area := clip.Rect{Max: image.Pt(128, 30)}.Push(ops)
+		hole(ops, image.Pt(10, 10), opened)
+		area.Pop()
+		hole(ops, image.Pt(70, 10), closed)
+		layer := paint.PushOpacity(ops, 1)
+		paint.FillShape(ops, red, clip.Rect{Min: image.Pt(0, 64), Max: image.Pt(128, 128)}.Op())
+		hole(ops, image.Pt(10, 80), layered)
+		layer.Pop()
+	}, func(r result) {
+		r.expect(20, 20, color.RGBA{})
+		r.expect(20, 40, colornames.Blue)
+		r.expect(80, 20, colornames.Blue)
+		r.expect(20, 90, colornames.Red)
+	})
+	if opened.min != f32.Pt(10, 10) || opened.max != f32.Pt(50, 50) || opened.visible != image.Rect(10, 10, 50, 30) {
+		t.Errorf("the hole lies at %v…%v, seen in %v", opened.min, opened.max, opened.visible)
+	}
+	if layered.asked != 0 {
+		t.Error("a hole in a layer was asked")
+	}
+}

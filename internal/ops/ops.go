@@ -133,7 +133,7 @@ const (
 	TypePopTransformLen     = 1
 	TypePushOpacityLen      = 1 + 4 + 4
 	TypePopOpacityLen       = 1
-	TypePushMaskLen         = 1 + 1
+	TypePushMaskLen         = 1 + 1 + 4 + 4
 	TypePopMaskLen          = 1 + 1
 	TypeRedrawLen           = 1 + 8
 	TypeImageLen            = 1 + 1
@@ -433,7 +433,7 @@ var opProps = [0x100]opProp{
 	TypeSemanticSelected: {Size: TypeSemanticSelectedLen, NumRefs: 0},
 	TypeSemanticEnabled:  {Size: TypeSemanticEnabledLen, NumRefs: 0},
 	TypeActionInput:      {Size: TypeActionInputLen, NumRefs: 0},
-	TypePushMask:         {Size: TypePushMaskLen, NumRefs: 0},
+	TypePushMask:         {Size: TypePushMaskLen, NumRefs: 1},
 	TypePopMask:          {Size: TypePopMaskLen, NumRefs: 0},
 }
 

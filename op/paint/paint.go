@@ -242,7 +242,7 @@ type MaskStack struct {
 // layer the paint operations of a mask are ignored. A layer pushed inside the
 // mask is not part of it: it is drawn as content of the masked layer.
 func PushMask(o *op.Ops) MaskStack {
-	return pushMask(o, false)
+	return pushMask(o, false, image.Point{}, nil)
 }
 
 // PushWindowMask is [PushMask] for the window itself: what it drew so far
@@ -250,16 +250,34 @@ func PushMask(o *op.Ops) MaskStack {
 // window lets through what is under it, that shows there: a video of the page
 // under the canvas of a browser. Inside a layer it is ignored.
 func PushWindowMask(o *op.Ops) MaskStack {
-	return pushMask(o, true)
+	return pushMask(o, true, image.Point{}, nil)
 }
 
-func pushMask(o *op.Ops, window bool) MaskStack {
+// WindowHole decides whether the window is cleared for what is under it.
+type WindowHole interface {
+	// OpenHole is told, as the frame is drawn, where in the window the area
+	// of the hole lies, in pixels, and the part of the window it is clipped
+	// to, which may be empty. It tells whether the hole is made.
+	OpenHole(min, max f32.Point, visible image.Rectangle) bool
+}
+
+// PushWindowHole is [PushWindowMask] for a mask made only if hole says so,
+// once the place of the area of size is known: something of the page's moves
+// there under the window. Inside a layer it is ignored, and hole not asked.
+func PushWindowHole(o *op.Ops, size image.Point, hole WindowHole) MaskStack {
+	return pushMask(o, true, size, hole)
+}
+
+func pushMask(o *op.Ops, window bool, size image.Point, hole WindowHole) MaskStack {
 	id, macroID := ops.PushOp(&o.Internal, ops.MaskStack)
-	data := ops.Write(&o.Internal, ops.TypePushMaskLen)
+	data := ops.Write1(&o.Internal, ops.TypePushMaskLen, hole)
 	data[0] = byte(ops.TypePushMask)
 	if window {
 		data[1] = 1
 	}
+	bo := binary.LittleEndian
+	bo.PutUint32(data[2:], uint32(size.X))
+	bo.PutUint32(data[6:], uint32(size.Y))
 	return MaskStack{ops: &o.Internal, id: id, macroID: macroID, window: window}
 }
 

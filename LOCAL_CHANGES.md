@@ -284,7 +284,12 @@ The root go.mod selects this copy; the shared Go module cache is unchanged.
     layers it does nothing. `PushWindowMask` does nothing inside a layer.
   - `gpu/gpu.go`, `gpu/path.go`: `maskPipelines` keeps pipelines for the
     window's format beside those for a layer's, made when first used.
-  - Test: `gpu/internal/rendertest` `TestWindowMask`. D3D11 and Metal not run.
+  - `paint.PushWindowHole`: a mask made only if its `WindowHole` says so. It is
+    asked as the frame is drawn, which alone knows where in the window the
+    hole lies, for a `<video>` of the page to be put there; inside a layer it
+    is not asked, and what was drawn stays.
+  - Tests: `gpu/internal/rendertest` `TestWindowMask`, `TestWindowHole`. D3D11
+    and Metal not run.
 
 - A new X11 window is set up completely before it is published
   (`app/os_x11.go`, `app/window.go`). `Run` runs on the caller's goroutine
