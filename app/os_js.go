@@ -683,7 +683,6 @@ func (w *window) touchEvent(kind pointer.Kind, e js.Value) {
 	changedTouches := e.Get("changedTouches")
 	n := changedTouches.Length()
 	rect := w.cnv.Call("getBoundingClientRect")
-	scale := w.scale
 	var mods key.Modifiers
 	if e.Get("shiftKey").Bool() {
 		mods |= key.ModShift
@@ -700,13 +699,7 @@ func (w *window) touchEvent(kind pointer.Kind, e js.Value) {
 	for i := 0; i < n; i++ {
 		touch := changedTouches.Index(i)
 		pid := w.touchIDFor(touch)
-		x, y := touch.Get("clientX").Float(), touch.Get("clientY").Float()
-		x -= rect.Get("left").Float()
-		y -= rect.Get("top").Float()
-		pos := f32.Point{
-			X: float32(x) * scale,
-			Y: float32(y) * scale,
-		}
+		pos := w.position(touch, rect)
 		w.processEvent(pointer.Event{
 			Kind:      kind,
 			Source:    pointer.Touch,
@@ -730,17 +723,26 @@ func (w *window) touchIDFor(touch js.Value) pointer.ID {
 	return pid
 }
 
+// position is where e, an event or a touch, is in the canvas, shown at
+// rect: the page may be scaling it, as it opens the window.
+func (w *window) position(e, rect js.Value) f32.Point {
+	at := func(client, start, side string, size int) float32 {
+		scale := float64(w.scale)
+		if shown := rect.Get(side).Float(); shown > 0 && size > 0 {
+			scale = float64(size) / shown
+		}
+		return float32((e.Get(client).Float() - rect.Get(start).Float()) * scale)
+	}
+	return f32.Point{
+		X: at("clientX", "left", "width", w.config.Size.X),
+		Y: at("clientY", "top", "height", w.config.Size.Y),
+	}
+}
+
 func (w *window) pointerEvent(kind pointer.Kind, dx, dy float32, e js.Value) {
 	e.Call("preventDefault")
-	x, y := e.Get("clientX").Float(), e.Get("clientY").Float()
-	rect := w.cnv.Call("getBoundingClientRect")
-	x -= rect.Get("left").Float()
-	y -= rect.Get("top").Float()
 	scale := w.scale
-	pos := f32.Point{
-		X: float32(x) * scale,
-		Y: float32(y) * scale,
-	}
+	pos := w.position(e, w.cnv.Call("getBoundingClientRect"))
 	scroll := f32.Point{
 		X: dx * scale,
 		Y: dy * scale,
@@ -1010,9 +1012,20 @@ func (w *window) resize() {
 	}
 
 	rect := w.cnv.Call("getBoundingClientRect")
+	width, height := rect.Get("width").Float(), rect.Get("height").Float()
+	if w.host.Truthy() && !w.primary {
+		// The page may be scaling the window, as it opens it: its size is
+		// the one it is laid out at.
+		style := w.window.Call("getComputedStyle", w.cnv)
+		x := js.Global().Call("parseFloat", style.Get("width")).Float()
+		y := js.Global().Call("parseFloat", style.Get("height")).Float()
+		if x > 0 && y > 0 {
+			width, height = x, y
+		}
+	}
 	size := image.Point{
-		X: int(float32(rect.Get("width").Float()) * w.scale),
-		Y: int(float32(rect.Get("height").Float()) * w.scale),
+		X: int(float32(width) * w.scale),
+		Y: int(float32(height) * w.scale),
 	}
 	if size != w.config.Size {
 		w.config.Size = size

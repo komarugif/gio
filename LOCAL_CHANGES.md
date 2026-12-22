@@ -1193,7 +1193,9 @@ Run the focused check from the project root:
   cancels animation callbacks and releases DOM listeners on close.
   `gioConfigure` is told whether the window is `transparent` and is to have
   what is behind it blurred (`blur`); a page that cannot blur sets
-  `gioBlurs` to false on the element, and `Config.BlurBehind` reads so. A page
+  `gioBlurs` to false on the element, and `Config.BlurBehind` reads so.
+  A page may scale a window, as in an animation: its size is taken from the
+  layout, and pointers are placed by what is shown. A page
   without the hook continues to use a viewport-sized canvas.
 
 - `gpu/internal/opengl/opengl.go` (`texture.ensureFBO`): in a browser a
