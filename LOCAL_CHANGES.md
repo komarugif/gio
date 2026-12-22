@@ -1177,3 +1177,11 @@ Run the focused check from the project root:
   Each driver delivers its own view and destroy events, removes its canvas,
   cancels animation callbacks and releases DOM listeners on close. A page
   without the hook continues to use a viewport-sized canvas.
+
+- `gpu/internal/opengl/opengl.go` (`texture.ensureFBO`): in a browser a
+  framebuffer's status is asked once for each texture format, not for each
+  texture. WebGL answers it only after the GPU process has done every
+  command queued, and in a profile of the messenger drawn by SwiftShader
+  these waits took 10.5 s of three minutes, up to 0.5 s each. The float
+  format is checked when the backend is made, and the others are renderable
+  by the standard. Other platforms check each texture as before.

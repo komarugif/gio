@@ -37,7 +37,10 @@ type Backend struct {
 	// Single channel alpha textures.
 	alphaTriple textureTriple
 	srgbaTriple textureTriple
-	storage     [storageBindings]*buffer
+	// renderable are the texture settings known to make complete
+	// framebuffers, kept only where asking is slow: see framebufferChecked.
+	renderable map[textureTriple]bool
+	storage    [storageBindings]*buffer
 
 	outputFBO gl.Framebuffer
 	sRGBFBO   *SRGBFBO
@@ -208,6 +211,8 @@ func newOpenGLDevice(api driver.OpenGL) (driver.Device, error) {
 	}
 	if ffboErr == nil {
 		b.feats.Features |= driver.FeatureFloatRenderTargets
+		// floatTripleFor has just checked it.
+		b.framebufferComplete(floatTriple)
 	}
 	if gles31 && !brokenGLES31 {
 		b.feats.Features |= driver.FeatureCompute
@@ -714,13 +719,40 @@ func (t *texture) ensureFBO() gl.Framebuffer {
 		panic(err)
 	}
 	b.funcs.FramebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t.obj, 0)
-	if st := b.funcs.CheckFramebufferStatus(gl.FRAMEBUFFER); st != gl.FRAMEBUFFER_COMPLETE {
-		b.funcs.DeleteFramebuffer(fb)
-		panic(fmt.Errorf("incomplete framebuffer, status = 0x%x, err = %d", st, b.funcs.GetError()))
+	if !b.framebufferChecked(t.triple) {
+		if st := b.funcs.CheckFramebufferStatus(gl.FRAMEBUFFER); st != gl.FRAMEBUFFER_COMPLETE {
+			b.funcs.DeleteFramebuffer(fb)
+			panic(fmt.Errorf("incomplete framebuffer, status = 0x%x, err = %d", st, b.funcs.GetError()))
+		}
+		b.framebufferComplete(t.triple)
 	}
 	t.fbo = fb
 	t.hasFBO = true
 	return fb
+}
+
+// framebufferChecked reports whether a texture with the settings of t needs
+// no check that it can be rendered to. Whether it can hangs on its settings
+// alone, since its size is within MaxTextureSize.
+//
+// WebGL queues its commands for another process, and a status asked for
+// waits until that process has done all of them, for up to hundreds of
+// milliseconds of the page's only thread. In a browser each settings are
+// checked once; elsewhere, each texture is.
+func (b *Backend) framebufferChecked(t textureTriple) bool {
+	return runtime.GOOS == "js" && b.renderable[t]
+}
+
+// framebufferComplete notes that textures with the settings of t can be
+// rendered to.
+func (b *Backend) framebufferComplete(t textureTriple) {
+	if runtime.GOOS != "js" {
+		return
+	}
+	if b.renderable == nil {
+		b.renderable = make(map[textureTriple]bool)
+	}
+	b.renderable[t] = true
 }
 
 func (b *Backend) NewTexture(format driver.TextureFormat, width, height int, minFilter, magFilter driver.TextureFilter, binding driver.BufferBinding) (driver.Texture, error) {
