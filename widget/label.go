@@ -76,7 +76,6 @@ func (l Label) LayoutDetailed(gtx layout.Context, lt *text.Shaper, font font.Fon
 		maxLines: l.MaxLines,
 		material: textMaterial,
 	}
-	semantic.LabelOp(txt).Add(gtx.Ops)
 	var glyphs [32]text.Glyph
 	line := glyphs[:0]
 	for g, ok := lt.NextGlyph(); ok; g, ok = lt.NextGlyph() {
@@ -94,6 +93,11 @@ func (l Label) LayoutDetailed(gtx layout.Context, lt *text.Shaper, font font.Fon
 	dims.Size = cs.Constrain(dims.Size)
 	dims.Baseline = dims.Size.Y - it.baseline
 	clipStack.Pop()
+	// The label names the area of the text, not the room it was given, which
+	// is where a screen reader shows it to be.
+	area := clip.Rect{Max: dims.Size}.Push(gtx.Ops)
+	semantic.LabelOp(txt).Add(gtx.Ops)
+	area.Pop()
 	return dims, TextInfo{Truncated: it.truncated}
 }
 

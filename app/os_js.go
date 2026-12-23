@@ -68,6 +68,7 @@ type window struct {
 	wakeups       chan struct{}
 
 	contextStatus contextStatus
+	semantics     pageSemantics
 }
 
 func newWindow(win *callbacks, options []Option) {
@@ -86,6 +87,7 @@ func newWindow(win *callbacks, options []Option) {
 		w:         win,
 		composing: -1,
 	}
+	root := cont
 	w.attachHost(cont)
 	if w.host.Truthy() {
 		cont = w.host
@@ -108,6 +110,7 @@ func newWindow(win *callbacks, options []Option) {
 		return nil
 	})
 	w.addEventListeners()
+	w.attachSemantics(root)
 	if !w.host.Truthy() || w.primary {
 		w.addHistory()
 	}
@@ -641,6 +644,7 @@ func (w *window) Run(f func()) {
 
 func (w *window) Frame(frame *op.Ops) {
 	w.w.ProcessFrame(frame, nil)
+	w.frameSemantics()
 }
 
 // modifiersFor returns the modifier set for a DOM MouseEvent or

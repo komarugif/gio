@@ -106,6 +106,12 @@ type Editor struct {
 	nextHistoryIdx int
 
 	pending []EditorEvent
+
+	// said is the text as accessibility is told it, of the version of it.
+	said struct {
+		text    string
+		version uint64
+	}
 }
 
 type offEntry struct {
@@ -803,6 +809,12 @@ func (e *Editor) layout(gtx layout.Context, textMaterial, selectMaterial op.Call
 		semantic.LabelOp(e.Label).Add(gtx.Ops)
 	}
 	if e.Len() > 0 {
+		if e.Mask == 0 {
+			if e.said.version != e.text.version {
+				e.said.text, e.said.version = e.Text(), e.text.version
+			}
+			semantic.DescriptionOp(e.said.text).Add(gtx.Ops)
+		}
 		e.paintSelection(gtx, selectMaterial)
 		if !e.HideText {
 			e.paintText(gtx, textMaterial)

@@ -1252,3 +1252,33 @@ Run the focused check from the project root:
   - The frame of a copying key is drawn inside its event, for Safari.
   Tests: `TestWantsKey`, `TestShortcutName` (js), and `TestPageInput` of the
   messenger's `web` package.
+
+- `app/semantics_js.go`, `app/internal/mirror`, `io/input/semantics.go`,
+  `app/os_js.go`: the semantic tree in a browser, where upstream shows screen
+  readers an empty canvas. A page that has `#giowindow.gioSemantics` beside
+  `gioCreateWindow` gets it for each window while it wants it.
+  - `mirror.Flatten` makes a list of the tree: roles, names, states, bounds in
+    CSS pixels, buttons that scroll. A control takes in the texts inside it
+    and those drawn right before it under its area,
+    and what a large opaque area without a name covers is left out.
+    `mirror.Mirror` keeps the elements shown and tells what changed, as JSON.
+    An element whose label changed stays the same one.
+  - `Router.KeepSemantics`, called after every frame, keeps the IDs of nodes:
+    the page is told of fewer frames than are drawn, and an ID nobody asked for
+    in a frame was given up, with it the clicks on its element.
+  - `Router.SemanticStates` tells what the tree does not: what clips leave of
+    a node, its order, focus and how far it scrolls. `ClickSemantic`,
+    `FocusSemantic` and `ScrollSemantic` act on a node.
+  - The page is told 40 ms after the last time when there was input, otherwise
+    150 ms, and never for more than a twentieth of the time.
+  - The textarea is not filled with the editor's text, which its input events
+    do not expect. Moves of the caret are told in words instead
+    (`mirror.Moved`).
+  Tests: `TestSemanticStates`, `TestFlatten`, `TestFlattenDialog`, `TestMirror`,
+  `TestMoved`, and `TestPageSemantics` of the messenger's `web` package.
+
+- `widget/label.go`: a label's `semantic.LabelOp` is in an area of the text's
+  own size, not of all the room it was given.
+
+- `widget/editor.go`: an editor's text is its `semantic.DescriptionOp`, on every
+  platform, unless `Mask` hides it.
