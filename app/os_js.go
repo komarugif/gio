@@ -258,6 +258,11 @@ func (w *window) addEventListeners() {
 	})
 	w.addEventListener(w.cnv, "touchend", func(this js.Value, args []js.Value) interface{} {
 		w.touchEvent(pointer.Release, args[0])
+		if w.requestFocus {
+			// What the press asked for, in the frame it drew.
+			w.focus()
+			w.requestFocus = false
+		}
 		return nil
 	})
 	w.addEventListener(w.cnv, "touchmove", func(this js.Value, args []js.Value) interface{} {
@@ -704,6 +709,10 @@ func (w *window) touchEvent(kind pointer.Kind, e js.Value) {
 			Time:      t,
 			Modifiers: mods,
 		})
+		if kind == pointer.Release && int(pid) < len(w.touches) {
+			// Safari names every touch anew: its place is for another.
+			w.touches[pid] = js.Null()
+		}
 	}
 }
 
@@ -711,6 +720,12 @@ func (w *window) touchIDFor(touch js.Value) pointer.ID {
 	id := touch.Get("identifier")
 	for i, id2 := range w.touches {
 		if id2.Equal(id) {
+			return pointer.ID(i)
+		}
+	}
+	for i, id2 := range w.touches {
+		if id2.IsNull() {
+			w.touches[i] = id
 			return pointer.ID(i)
 		}
 	}

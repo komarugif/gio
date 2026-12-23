@@ -1282,3 +1282,16 @@ Run the focused check from the project root:
 
 - `widget/editor.go`: an editor's text is its `semantic.DescriptionOp`, on every
   platform, unless `Mask` hides it.
+
+- `gesture/gesture.go`, `internal/fling`: scrolling with a finger.
+  - It starts after 8 dp, as on Android, not 3: a finger pressed for a tap or
+    held in place shakes more than that. The content does not jump by the slop.
+  - The velocity is estimated from samples up to 100 ms apart, not 40, and from
+    two of them too: a browser gives one for each frame of the page. A finger
+    that rested for 100 ms before it was lifted leaves no fling.
+  Tests: `TestScrollSlop`, `TestScrollFling`.
+
+- `app/os_js.go`: touches. The place of one lifted is given to the next, as
+  Safari names each anew, and the list grew with every tap; the focus a tap
+  asks for in the frame it drew is given at its end, inside the event, where
+  iOS shows the keyboard.

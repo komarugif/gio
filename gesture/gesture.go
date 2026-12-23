@@ -119,6 +119,8 @@ type Scroll struct {
 	flinger   fling.Animation
 	pid       pointer.ID
 	last      int
+	// grabbing is set once the drag went over the slop.
+	grabbing bool
 	// Leftover scroll.
 	scroll float32
 }
@@ -155,7 +157,13 @@ const (
 	StateFlinging
 )
 
+// touchSlop is how far a pointer moves before it drags.
 const touchSlop = unit.Dp(3)
+
+// scrollSlop is how far a finger moves before it scrolls: a finger pressed
+// for a tap, or held in place, is never still. Android's
+// ViewConfiguration.TOUCH_SLOP.
+const scrollSlop = unit.Dp(8)
 
 // Add the handler to the operation list to receive click events.
 func (c *Click) Add(ops *op.Ops) {
@@ -295,13 +303,14 @@ func (s *Scroll) Update(cfg unit.Metric, q input.Source, t time.Time, axis Axis,
 			s.last = int(math.Round(float64(v)))
 			s.estimator.Sample(e.Time, v)
 			s.dragging = true
+			s.grabbing = false
 			s.pid = e.PointerID
 		case pointer.Release:
 			if s.pid != e.PointerID {
 				break
 			}
 			fling := s.estimator.Estimate()
-			if slop, d := float32(cfg.Dp(touchSlop)), fling.Distance; d < -slop || d > slop {
+			if slop, d := float32(cfg.Dp(scrollSlop)), fling.Distance; (d < -slop || d > slop) && !s.estimator.Stopped(e.Time) {
 				s.flinger.Start(cfg, t, fling.Velocity)
 			}
 			fallthrough
@@ -328,8 +337,16 @@ func (s *Scroll) Update(cfg unit.Metric, q input.Source, t time.Time, axis Axis,
 			v := int(math.Round(float64(val)))
 			dist := s.last - v
 			if e.Priority < pointer.Grabbed {
-				slop := cfg.Dp(touchSlop)
-				if dist := dist; dist >= slop || -slop >= dist {
+				slop := cfg.Dp(scrollSlop)
+				if !s.grabbing && (dist >= slop || -slop >= dist) {
+					s.grabbing = true
+					// The content follows from here, and does not
+					// jump by the slop.
+					if dist > 0 {
+						s.last -= slop
+					} else {
+						s.last += slop
+					}
 					q.Execute(pointer.GrabCmd{Tag: s, ID: e.PointerID})
 				}
 			} else {

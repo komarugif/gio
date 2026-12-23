@@ -45,10 +45,12 @@ type Estimate struct {
 type coefficients [degree + 1]float32
 
 const (
-	degree       = 2
-	historySize  = 20
-	maxAge       = 100 * time.Millisecond
-	maxSampleGap = 40 * time.Millisecond
+	degree      = 2
+	historySize = 20
+	// maxAge is how old a sample still tells of the velocity. The samples
+	// may be as far apart: a browser gives one for each frame of the page,
+	// however long the frame took to draw.
+	maxAge = 100 * time.Millisecond
 )
 
 // SampleDelta adds a relative sample to the estimation.
@@ -78,6 +80,12 @@ func (e *Extrapolation) Sample(t time.Duration, val float32) {
 	}
 }
 
+// Stopped reports whether nothing has moved for so long at t that what moved
+// before is no fling.
+func (e *Extrapolation) Stopped(t time.Duration) bool {
+	return len(e.samples) == 0 || t-e.get(0).t >= maxAge
+}
+
 // Velocity returns an estimate of the implied velocity and
 // distance for the points sampled, or zero if the estimation method
 // failed.
@@ -88,22 +96,22 @@ func (e *Extrapolation) Estimate() Estimate {
 	values := e.values[:0]
 	times := e.times[:0]
 	first := e.get(0)
-	t := first.t
 	// Walk backwards collecting samples.
 	for i := range e.samples {
 		p := e.get(-i)
 		age := first.t - p.t
-		if age >= maxAge || t-p.t >= maxSampleGap {
-			// If the samples are too old or
-			// too much time passed between samples
-			// assume they're not part of the fling.
+		if age >= maxAge {
+			// Too old to be part of the fling.
 			break
 		}
-		t = p.t
 		values = append(values, first.v-p.v)
 		times = append(times, float32((-age).Seconds()))
 	}
 	coef, ok := polyFit(times, values)
+	if n := len(times) - 1; !ok && n > 0 && times[n] != 0 {
+		// Too few samples for a curve: the mean velocity between them.
+		coef[1], ok = (values[n]-values[0])/(times[n]-times[0]), true
+	}
 	if !ok {
 		return Estimate{}
 	}

@@ -13,6 +13,7 @@ import (
 	"gioui.org/io/pointer"
 	"gioui.org/op"
 	"gioui.org/op/clip"
+	"gioui.org/unit"
 )
 
 func TestHover(t *testing.T) {
@@ -187,4 +188,95 @@ func mouseClickEvents(times ...time.Duration) []event.Event {
 		events = append(events, press, release)
 	}
 	return events
+}
+
+// TestScrollSlop checks that a finger pressed for a tap may shake, and that
+// the content follows one that scrolls without a jump, however many of its
+// moves come in a frame.
+func TestScrollSlop(t *testing.T) {
+	var (
+		s   Scroll
+		c   Click // The scroll waits for the slop with others under the finger.
+		r   input.Router
+		ops op.Ops
+	)
+	frame := func() int {
+		n := s.Update(unit.Metric{PxPerDp: 1, PxPerSp: 1}, r.Source(), time.Unix(0, 0), Vertical, pointer.ScrollRange{}, pointer.ScrollRange{Min: -1000, Max: 1000})
+		for {
+			if _, ok := c.Update(r.Source()); !ok {
+				break
+			}
+		}
+		ops.Reset()
+		stack := clip.Rect(image.Rect(0, 0, 100, 1000)).Push(&ops)
+		s.Add(&ops)
+		inner := clip.Rect(image.Rect(0, 0, 100, 1000)).Push(&ops)
+		c.Add(&ops)
+		inner.Pop()
+		stack.Pop()
+		r.Frame(&ops)
+		return n
+	}
+	event := func(kind pointer.Kind, y float32) pointer.Event {
+		return pointer.Event{Kind: kind, Source: pointer.Touch, Position: f32.Pt(50, y)}
+	}
+	frame()
+	r.Queue(event(pointer.Press, 500), event(pointer.Move, 493))
+	if n := frame(); n != 0 {
+		t.Fatalf("scrolled %d by a finger that shook", n)
+	}
+	r.Queue(event(pointer.Move, 490), event(pointer.Move, 470), event(pointer.Move, 450))
+	n := frame()
+	r.Queue(event(pointer.Move, 440))
+	n += frame()
+	if n != 52 {
+		t.Fatalf("scrolled %d by a drag of 60, want 52", n)
+	}
+}
+
+// TestScrollFling checks that a finger lifted as it moves leaves the content
+// moving, with moves as rare as a browser that draws slowly sends them, and
+// that one that stopped before does not.
+func TestScrollFling(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		gap, rest time.Duration
+		want      bool
+	}{
+		{"60 Hz", 16 * time.Millisecond, 10 * time.Millisecond, true},
+		{"20 Hz", 50 * time.Millisecond, 40 * time.Millisecond, true},
+		{"stopped", 16 * time.Millisecond, 300 * time.Millisecond, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var (
+				s   Scroll
+				r   input.Router
+				ops op.Ops
+				at  time.Duration
+			)
+			frame := func() {
+				s.Update(unit.Metric{PxPerDp: 1, PxPerSp: 1}, r.Source(), time.Unix(0, int64(at)), Vertical, pointer.ScrollRange{}, pointer.ScrollRange{Min: -1000, Max: 1000})
+				ops.Reset()
+				stack := clip.Rect(image.Rect(0, 0, 100, 1000)).Push(&ops)
+				s.Add(&ops)
+				stack.Pop()
+				r.Frame(&ops)
+			}
+			send := func(kind pointer.Kind, y float32) {
+				r.Queue(pointer.Event{Kind: kind, Source: pointer.Touch, Position: f32.Pt(50, y), Time: at})
+				frame()
+			}
+			frame()
+			send(pointer.Press, 800)
+			for i := range 6 {
+				at += tc.gap
+				send(pointer.Move, 780-float32(i)*20)
+			}
+			at += tc.rest
+			send(pointer.Release, 680)
+			if got := s.State() == StateFlinging; got != tc.want {
+				t.Fatalf("flinging %v, want %v", got, tc.want)
+			}
+		})
+	}
 }
