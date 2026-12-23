@@ -193,8 +193,18 @@ public final class GioView extends SurfaceView implements Choreographer.FrameCal
 		STATUS,
 	}
 
-	private void setBarColor(Bar t, int color, int luminance) {
+	private void setBarColor(final Bar t, final int color, final int luminance) {
 		if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) {
+			return;
+		}
+		if (!isAttachedToWindow()) {
+			// The look of the icons is lost on a window without its view.
+			// What is posted now runs, in order, once the view is attached.
+			post(new Runnable() {
+				@Override public void run() {
+					setBarColor(t, color, luminance);
+				}
+			});
 			return;
 		}
 

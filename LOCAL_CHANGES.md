@@ -1307,3 +1307,5 @@ Run the focused check from the project root:
   system's dark mode or display size, gets the colors of the bars, the
   orientation and the fullscreen mode again. They were taken for set, as the
   view before had them, and the bars went back to the system's grey.
+  `app/GioView.java`: the bars asked for before the view is in its window are
+  set once it is; their icons kept the look for the other brightness.
