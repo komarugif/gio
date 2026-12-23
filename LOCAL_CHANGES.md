@@ -1309,3 +1309,6 @@ Run the focused check from the project root:
   view before had them, and the bars went back to the system's grey.
   `app/GioView.java`: the bars asked for before the view is in its window are
   set once it is; their icons kept the look for the other brightness.
+
+- `app/os_android.go`: a mouse's wheel turned towards the user scrolls down.
+  Android's `AXIS_VSCROLL` grows the other way, and lists went backwards.

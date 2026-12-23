@@ -1116,7 +1116,9 @@ func Java_org_gioui_GioView_onTouchEvent(env *C.JNIEnv, class C.jclass, handle C
 		PointerID: pointer.ID(pointerID),
 		Time:      time.Duration(t) * time.Millisecond,
 		Position:  f32.Point{X: float32(x), Y: float32(y)},
-		Scroll:    f32.Pt(float32(scrollX), float32(scrollY)),
+		// AXIS_VSCROLL grows up, away from the user, and Scroll down;
+		// AXIS_HSCROLL grows to the right as Scroll does.
+		Scroll: f32.Pt(float32(scrollX), -float32(scrollY)),
 	})
 }
 
