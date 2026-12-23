@@ -567,6 +567,21 @@ func (c *callbacks) WantsKey(e key.Event) bool {
 	return c.w.queue.WantsKey(e)
 }
 
+// goBack gives the system's Back (a browser's, Android's) to the window with
+// send, and reports whether it takes it: as key.NameBack, or as the Escape
+// that closes what is open where there is no such key.
+func (c *callbacks) goBack(send func(event.Event) bool) bool {
+	for _, name := range []key.Name{key.NameBack, key.NameEscape} {
+		if e := (key.Event{Name: name, State: key.Press}); c.WantsKey(e) {
+			send(e)
+			e.State = key.Release
+			send(e)
+			return true
+		}
+	}
+	return false
+}
+
 func (c *callbacks) ActionAt(p f32.Point) (system.Action, bool) {
 	return c.w.queue.ActionAt(p)
 }

@@ -211,7 +211,7 @@ func (w *window) addEventListeners() {
 			return nil
 		}
 		w.guarded = false
-		if w.goBack() {
+		if w.w.goBack(w.processEvent) {
 			// Not forward to the entry left: that is another popstate, and
 			// went back a second time.
 			w.addHistory()
@@ -538,21 +538,6 @@ func (w *window) addEventListeners() {
 		return nil
 	})
 	w.addDropListeners()
-}
-
-// goBack gives the browser's Back to the window, and reports whether it takes
-// it: as key.NameBack, or as the Escape that closes what is open where there
-// is no such key.
-func (w *window) goBack() bool {
-	for _, name := range []key.Name{key.NameBack, key.NameEscape} {
-		if e := (key.Event{Name: name, State: key.Press}); w.w.WantsKey(e) {
-			w.processEvent(e)
-			e.State = key.Release
-			w.processEvent(e)
-			return true
-		}
-	}
-	return false
 }
 
 // addHistory adds an entry to the history of the tab for Back to leave, which

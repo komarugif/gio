@@ -183,6 +183,7 @@ type window struct {
 var gioView struct {
 	once               sync.Once
 	getDensity         C.jmethodID
+	isNight            C.jmethodID
 	getFontScale       C.jmethodID
 	showTextInput      C.jmethodID
 	hideTextInput      C.jmethodID
@@ -484,6 +485,7 @@ func Java_org_gioui_GioView_onCreateView(env *C.JNIEnv, class C.jclass, view C.j
 		m := &gioView
 		m.getDensity = getMethodID(env, class, "getDensity", "()I")
 		m.getFontScale = getMethodID(env, class, "getFontScale", "()F")
+		m.isNight = getMethodID(env, class, "isNight", "()Z")
 		m.showTextInput = getMethodID(env, class, "showTextInput", "()V")
 		m.hideTextInput = getMethodID(env, class, "hideTextInput", "()V")
 		m.setInputHint = getMethodID(env, class, "setInputHint", "(I)V")
@@ -603,7 +605,7 @@ func Java_org_gioui_GioView_onFrameCallback(env *C.JNIEnv, class C.jclass, view 
 //export Java_org_gioui_GioView_onBack
 func Java_org_gioui_GioView_onBack(env *C.JNIEnv, class C.jclass, view C.jlong) C.jboolean {
 	w := cgo.Handle(view).Value().(*window)
-	if w.processEvent(key.Event{Name: key.NameBack}) {
+	if w.callbacks.goBack(w.processEvent) {
 		return C.JNI_TRUE
 	}
 	return C.JNI_FALSE
@@ -865,6 +867,9 @@ func (w *window) loadConfig(env *C.JNIEnv, class C.jclass) {
 		w.dpi = C.ACONFIGURATION_DENSITY_MEDIUM
 	default:
 		w.dpi = int(dpi)
+	}
+	if night, err := callBooleanMethod(env, w.view, gioView.isNight); err == nil {
+		setNightMode(night)
 	}
 }
 

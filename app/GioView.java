@@ -12,6 +12,7 @@ import android.app.Fragment;
 import android.app.FragmentManager;
 import android.app.FragmentTransaction;
 import android.content.Context;
+import android.content.res.Configuration;
 import android.content.Intent;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -467,6 +468,11 @@ public final class GioView extends SurfaceView implements Choreographer.FrameCal
 
 	int getDensity() {
 		return getResources().getDisplayMetrics().densityDpi;
+	}
+
+	boolean isNight() {
+		int mode = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+		return mode == Configuration.UI_MODE_NIGHT_YES;
 	}
 
 	float getFontScale() {

@@ -1312,3 +1312,10 @@ Run the focused check from the project root:
 
 - `app/os_android.go`: a mouse's wheel turned towards the user scrolls down.
   Android's `AXIS_VSCROLL` grows the other way, and lists went backwards.
+
+- `app/os_android.go`, `app/window.go`: Android's Back is an Escape, pressed and
+  released, where no filter takes `key.NameBack` and one takes that, as in a
+  browser (`callbacks.goBack`, which both use); otherwise the activity is left.
+
+- `app/night_android.go`, `app/GioView.java`: `NightMode` and `WatchNightMode`
+  tell whether Android's dark theme is on.
