@@ -361,3 +361,39 @@ func TestKeyLostFocusWakes(t *testing.T) {
 		t.Error("a frame without focus asks for another")
 	}
 }
+
+// A platform asks who takes a key before it queues it: the filters of the
+// last frame answer, for the focus of now and with the modifiers they allow,
+// and what else waits in the queue does not matter.
+func TestWantsKey(t *testing.T) {
+	r := new(Router)
+	ops := new(op.Ops)
+	h, other := new(int), new(int)
+	frame := func() {
+		ops.Reset()
+		for _, tag := range []event.Tag{h, other} {
+			event.Op(ops, tag)
+			events(r, -1, key.FocusFilter{Target: tag})
+		}
+		events(r, -1,
+			key.Filter{Focus: h, Physical: "F", Required: key.ModShortcut},
+			key.Filter{Name: key.NameEscape},
+		)
+		r.Frame(ops)
+	}
+	frame()
+	find := key.Event{Name: "А", Physical: "F", Modifiers: key.ModShortcut, State: key.Press}
+	if r.WantsKey(find) {
+		t.Error("a handler without the focus wants the key")
+	}
+	r.Source().Execute(key.FocusCmd{Tag: h})
+	frame()
+	if !r.WantsKey(find) || !r.WantsKey(key.Event{Name: key.NameEscape}) {
+		t.Error("the keys of the filters are not wanted")
+	}
+	r.Queue(find)
+	if r.WantsKey(key.Event{Name: "R", Physical: "R", Modifiers: key.ModShortcut}) ||
+		r.WantsKey(key.Event{Name: "F", Physical: "F", Modifiers: key.ModShortcut | key.ModShift}) {
+		t.Error("a key without a filter is wanted")
+	}
+}

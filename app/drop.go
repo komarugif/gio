@@ -23,8 +23,13 @@ type DropEvent struct {
 	// Paths are the files dragged, as far as they are known yet: a platform
 	// may learn them some time after the drag came over the window, and
 	// then tells them with a DropMove. A Drop brings them, or none if they
-	// could not be had.
+	// could not be had. In a browser they are copies in the temporary
+	// directory, each in a directory of its own, which the program removes.
 	Paths []string
+	// Types are the MIME types of the files, one for each and empty for one
+	// not known, from a platform that tells them before the drop and the
+	// files only with it: a browser.
+	Types []string
 }
 
 // DropKind is the stage of a drag.

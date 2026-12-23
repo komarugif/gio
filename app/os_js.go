@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"image"
 	"image/color"
-	"io"
 	"strings"
 	"syscall/js"
 	"time"
@@ -16,12 +15,10 @@ import (
 	"gioui.org/internal/f32color"
 	"gioui.org/op"
 
-	"gioui.org/app/internal/physical"
 	"gioui.org/f32"
 	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
-	"gioui.org/io/transfer"
 	"gioui.org/unit"
 )
 
@@ -44,7 +41,8 @@ type window struct {
 	window           js.Value
 	document         js.Value
 	head             js.Value
-	clipboard        js.Value
+	clipboard        pageClipboard
+	drag             pageDrag
 	cnv              js.Value
 	tarea            js.Value
 	w                *callbacks
@@ -83,7 +81,7 @@ func newWindow(win *callbacks, options []Option) {
 		tarea:     tarea,
 		window:    js.Global().Get("window"),
 		head:      doc.Get("head"),
-		clipboard: js.Global().Get("navigator").Get("clipboard"),
+		clipboard: pageClipboard{api: js.Global().Get("navigator").Get("clipboard")},
 		wakeups:   make(chan struct{}, 1),
 		w:         win,
 		composing: -1,
@@ -510,13 +508,10 @@ func (w *window) addEventListeners() {
 		return nil
 	})
 	w.addEventListener(w.tarea, "paste", func(this js.Value, args []js.Value) interface{} {
-		if w.clipboard.IsUndefined() {
-			return nil
-		}
-		// Prevents duplicated-paste, since "paste" is already handled through Clipboard API.
-		args[0].Call("preventDefault")
+		w.onPaste(args[0])
 		return nil
 	})
+	w.addDropListeners()
 }
 
 func (w *window) addHistory() {
@@ -583,30 +578,27 @@ func (w *window) keyboard(hint key.InputHint) {
 }
 
 func (w *window) keyEvent(e js.Value, ks key.State) {
-	k := e.Get("key").String()
-
-	if n, ok := translateKey(k); ok {
-		if ks == key.Press {
-			isMod := n == key.NameAlt || n == key.NameCommand || n == key.NameCtrl || n == key.NameShift || n == key.NameSuper
-			isFunc := n == key.NameUpArrow || n == key.NameDownArrow || n == key.NameLeftArrow || n == key.NameRightArrow ||
-				n == key.NamePageUp || n == key.NamePageDown || n == key.NameHome || n == key.NameEnd ||
-				n == key.NameEscape || n == key.NameReturn || n == key.NameEnter || n == key.NameTab ||
-				n == key.NameDeleteBackward || n == key.NameDeleteForward
-
-			if isMod || isFunc {
-				// Gio will request the browser to change the selection/carret position natively.
-				e.Call("preventDefault")
-			}
-		}
-
-		cmd := key.Event{
-			Name:      n,
-			Physical:  physical.DOM(e.Get("code").String()),
-			Modifiers: modifiersFor(e),
-			State:     ks,
-		}
-		w.processEvent(cmd)
+	ev, ok := keyOf(e)
+	if !ok {
+		return
 	}
+	ev.State = ks
+	if ks == key.Press {
+		// Asked before the event is queued, of the handlers of the last
+		// frame: the browser waits for the answer now.
+		wanted := w.w.WantsKey(ev)
+		if w.takesKey(e, ev, wanted) {
+			e.Call("preventDefault")
+		}
+		w.clipboard.keyed = wanted && pastes(ev)
+		if wanted && copies(ev) {
+			// The frame that copies is drawn before the browser is done
+			// with the key: Safari lets a page write to the clipboard only
+			// from inside the event.
+			defer w.draw(false)
+		}
+	}
+	w.processEvent(ev)
 }
 
 func (w *window) ProcessEvent(e event.Event) {
@@ -882,40 +874,6 @@ func (w *window) SetAnimating(anim bool) {
 		w.animRequested = true
 		w.animationID = w.requestAnimationFrame.Invoke(w.redraw)
 	}
-}
-
-func (w *window) ReadClipboard(types []string) {
-	if w.clipboard.IsUndefined() {
-		return
-	}
-	if w.clipboard.Get("readText").Truthy() {
-		var done js.Func
-		done = js.FuncOf(func(this js.Value, args []js.Value) interface{} {
-			defer done.Release()
-			if w.closing || args[0].Type() != js.TypeString {
-				return nil
-			}
-			content := args[0].String()
-			w.processEvent(transfer.DataEvent{
-				Type: "application/text",
-				Open: func() io.ReadCloser {
-					return io.NopCloser(strings.NewReader(content))
-				},
-			})
-			return nil
-		})
-		w.clipboard.Call("readText").Call("then", done, done)
-	}
-}
-
-func (w *window) WriteClipboard(mime string, s []byte) {
-	if w.clipboard.IsUndefined() {
-		return
-	}
-	if w.clipboard.Get("writeText").IsUndefined() {
-		return
-	}
-	w.clipboard.Call("writeText", string(s))
 }
 
 func (w *window) Configure(options []Option) {

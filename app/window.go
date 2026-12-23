@@ -562,6 +562,11 @@ func (c *callbacks) ClickFocus() {
 	c.w.updateAnimation()
 }
 
+// WantsKey reports whether the program handles e, as its last frame told.
+func (c *callbacks) WantsKey(e key.Event) bool {
+	return c.w.queue.WantsKey(e)
+}
+
 func (c *callbacks) ActionAt(p f32.Point) (system.Action, bool) {
 	return c.w.queue.ActionAt(p)
 }

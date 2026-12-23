@@ -14,8 +14,8 @@ type WriteCmd struct {
 	Data io.ReadCloser
 	// HTML, when set with text, is the same content as HTML, offered
 	// beside the text as TypeHTML, for editors and browsers that paste
-	// its formatting. X11, Wayland, Windows and macOS offer it; the
-	// others put the text alone.
+	// its formatting. X11, Wayland, Windows, macOS and browsers offer
+	// it; the others put the text alone.
 	HTML []byte
 }
 
@@ -24,7 +24,9 @@ type WriteCmd struct {
 type ReadCmd struct {
 	Tag event.Tag
 	// Types wanted, the most wanted first; none means text. The event's
-	// Type is the first the clipboard has, or empty for none of them.
+	// Type is the first the clipboard has, or empty for none of them. In a
+	// browser the files are copies in the temporary directory, each in a
+	// directory of its own, which the program removes.
 	Types []string
 }
 

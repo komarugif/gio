@@ -416,7 +416,8 @@ Run the focused check from the project root:
   - `app/os_windows.go`, `app/internal/windows`: a picture goes on the
     clipboard in the registered "PNG" format, which keeps its alpha, and as a
     `CF_DIB` (`app/clipboard_image.go`, bottom-up BGRA) for other programs.
-  - macOS, iOS, Android and js still take text only.
+  - macOS, iOS and Android still take text only; js, see `clipboard_js.go`
+    below.
 
 - HTML on the clipboard beside text, for copying a rich message's blocks:
   `clipboard.WriteCmd.HTML` (`TypeHTML`, "text/html"), taken by
@@ -437,7 +438,7 @@ Run the focused check from the project root:
   - `app/os_macos.go`: `NSPasteboardTypeString` and `NSPasteboardTypeHTML`.
     Not built here (macOS needs cgo); the branch was checked on macOS by
     its maintainer (2026-10-07).
-  - iOS, Android and js put the text alone. Test:
+  - iOS and Android put the text alone. Test:
     `TestQueueProcessWriteClipboardHTML`.
 
 - Files and pictures read from the clipboard, for Ctrl+V in the messenger:
@@ -451,7 +452,7 @@ Run the focused check from the project root:
     and the type chosen at the read.
   - `app/os_windows_clipboard.go`: `CF_HDROP` as a uri-list, the "PNG"
     format, else `CF_DIBV5`/`CF_DIB` encoded as PNG (`dibToPNG`).
-  - macOS, iOS, Android and js read text only. Tests: `TestClipboardReadTypes`,
+  - macOS, iOS and Android read text only. Tests: `TestClipboardReadTypes`,
     `TestDIBToPNG`, `TestURIListOfWindowsPaths`.
 
 - Files dragged from other programs (`app/drop.go`, `DropEvent`), for the
@@ -1220,3 +1221,34 @@ Run the focused check from the project root:
   on the page again, and the window stays blank. A canvas with the page's
   elements over and under it gets little of the low latency anyway. To check:
   kill the process of `--type=gpu-process` with a window open.
+
+- `app/clipboard_js.go`, `app/pagefiles_js.go`, `app/os_js.go`: the clipboard
+  in a browser. Upstream reads it with `navigator.clipboard.readText`, which
+  Firefox does not allow a page without asking, and cancels the "paste" event.
+  - What is pasted is taken from the event's `clipboardData`. The event comes
+    right after the key, before the frame that asks to read, so it waits up to
+    5 s for reads (a program may read twice). A paste with no key the program
+    handles (the browser's menu, Ctrl+Shift+V) is told as the paste shortcut.
+  - A read with no such event asks `navigator.clipboard`: `read` when
+    pictures are wanted, else `readText`. Every read ends with an event.
+  - Files pasted are `TypeURIList`. A page has no paths, so they are copied to
+    the temporary directory of Go's file system, 4 MB at a time, each to a
+    directory of its own, which the program removes.
+  - `WriteCmd` puts PNG pictures and HTML there as a `ClipboardItem`. Outside
+    a secure context text goes with `execCommand("copy")`.
+- `app/drop_js.go`: `DropEvent`s of files dragged over a window of a page. The
+  browser gives the files only with the drop; before it `DropEvent.Types` has
+  their MIME types, as far as told. The files are copied as pasted ones, and
+  `Drop` comes after. What is dropped beside the windows is the page's to
+  refuse, or the browser opens it.
+- `app/keys_js.go`, `io/input/router.go` (`Router.WantsKey`): keys in a browser.
+  - With Ctrl or Command a letter of a non-Latin layout is named by the place
+    of its key, as `xkb_unix.go` does. Latin layouts keep their letters.
+  - `WantsKey` tells whether a filter of the last frame takes a key, and the
+    browser is kept from doing its own at such a combination only: with Ctrl,
+    Alt or Command, a function key, or a plain key outside text. F11 of the
+    main window, paste and what types with AltGr are let through. Ctrl+Tab and
+    Ctrl+Page Up and Down, cancelled before, are the browser's unless taken.
+  - The frame of a copying key is drawn inside its event, for Safari.
+  Tests: `TestWantsKey`, `TestShortcutName` (js), and `TestPageInput` of the
+  messenger's `web` package.

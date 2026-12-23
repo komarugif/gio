@@ -412,6 +412,13 @@ func (q *Router) Queue(events ...event.Event) {
 	}
 }
 
+// WantsKey reports whether a handler of the last frame has a filter that e
+// matches, as e would be routed now. It lets a platform that has uses of its
+// own for keys, a browser, leave them to the program in time.
+func (q *Router) WantsKey(e key.Event) bool {
+	return q.key.filter.Matches(q.lastState().keyState.focus, e, false)
+}
+
 func (f *filter) Add(flt event.Filter) {
 	switch flt := flt.(type) {
 	case key.FocusFilter:
