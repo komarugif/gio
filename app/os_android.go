@@ -520,6 +520,12 @@ func Java_org_gioui_GioView_onCreateView(env *C.JNIEnv, class C.jclass, view C.j
 		// when Android re-creates the activity after a configuration
 		// change. newWindow is not waiting for this view.
 		cnf = w.config
+		// The new view has none of what setConfig gave the old one, and
+		// setConfig passes over what the window already has.
+		w.config.Orientation = AnyOrientation
+		w.config.StatusColor = color.NRGBA{}
+		w.config.NavigationColor = color.NRGBA{}
+		w.config.Mode = Windowed
 	}
 	if w.view != 0 {
 		w.detach(env)

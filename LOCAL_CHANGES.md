@@ -1302,3 +1302,8 @@ Run the focused check from the project root:
   taken: upstream went forward to the old one, which is another `popstate`, and
   so a second Back. A page with nothing before it stays after a Back nobody
   took, and gets the entry with the next press or key.
+
+- `app/os_android.go`: a view made again for a window, as after a change of the
+  system's dark mode or display size, gets the colors of the bars, the
+  orientation and the fullscreen mode again. They were taken for set, as the
+  view before had them, and the bars went back to the system's grey.
