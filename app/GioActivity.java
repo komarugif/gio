@@ -33,6 +33,9 @@ public final class GioActivity extends Activity {
 
             layer.addView(view);
             setContentView(layer);
+            // Keys come to the view with the focus, and showing the on-screen
+            // keyboard is not what gives it.
+            view.requestFocus();
             onNewIntent(this.getIntent());
 
             // With predictive back, the default for apps targeting SDK 36 or newer,

@@ -77,6 +77,10 @@ type Editor struct {
 	// PaintSelectionWhenUnfocused controls whether the selection is highlighted
 	// even when the editor does not have focus.
 	PaintSelectionWhenUnfocused bool
+	// QuietFocus leaves the on-screen keyboard closed when the editor is
+	// given the focus, for a keyboard of keys to type in it at once. A tap on
+	// the editor opens it, and so does key.SoftKeyboardCmd.
+	QuietFocus bool
 
 	buffer *editBuffer
 	// scratch is a byte buffer that is reused to efficiently read portions of text
@@ -423,7 +427,7 @@ func (e *Editor) processKey(gtx layout.Context) (EditorEvent, bool) {
 			// Reset IME state.
 			e.ime.imeState = imeState{}
 			e.ime.composition = key.Range{Start: -1, End: -1}
-			if ke.Focus && !e.ReadOnly {
+			if ke.Focus && !e.ReadOnly && !e.QuietFocus {
 				gtx.Execute(key.SoftKeyboardCmd{Show: true})
 			}
 		case key.CompositionEvent:

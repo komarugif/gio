@@ -1319,3 +1319,8 @@ Run the focused check from the project root:
 
 - `app/night_android.go`, `app/GioView.java`: `NightMode` and `WatchNightMode`
   tell whether Android's dark theme is on.
+
+- `widget/editor.go`, `app/GioActivity.java`: an `Editor` with `QuietFocus` does
+  not open the on-screen keyboard as it gets the focus, only as it is tapped.
+  Android's view has the focus from the start, for the keys of a keyboard: it
+  got it only with the on-screen one. `TestEditorQuietFocus`.

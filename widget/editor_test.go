@@ -1562,3 +1562,50 @@ func TestEditorCtrlArrowMovesOneWord(t *testing.T) {
 		}
 	}
 }
+
+// A focus given opens the on-screen keyboard, but in an editor with
+// QuietFocus, where only a tap does; keys are typed in it either way.
+func TestEditorQuietFocus(t *testing.T) {
+	for _, quiet := range []bool{false, true} {
+		var r input.Router
+		gtx := layout.Context{
+			Ops:         new(op.Ops),
+			Constraints: layout.Exact(image.Pt(100, 100)),
+			Source:      r.Source(),
+		}
+		cache := text.NewShaper(text.NoSystemFonts(), text.WithCollection(gofont.Collection()))
+		e := &Editor{QuietFocus: quiet}
+		frame := func() input.TextInputState {
+			gtx.Ops.Reset()
+			e.Layout(gtx, cache, font.Font{}, unit.Sp(10), op.CallOp{}, op.CallOp{})
+			r.Frame(gtx.Ops)
+			return r.TextInputState()
+		}
+		frame()
+		gtx.Execute(key.FocusCmd{Tag: e})
+		opened := false
+		for range 3 {
+			opened = frame() == input.TextInputOpen || opened
+		}
+		if !gtx.Focused(e) || opened == quiet {
+			t.Errorf("QuietFocus %v: focused %v, the keyboard opened: %v", quiet, gtx.Focused(e), opened)
+		}
+		r.Queue(key.EditEvent{Text: "a"})
+		frame()
+		if e.Text() != "a" {
+			t.Errorf("QuietFocus %v: typed %q", quiet, e.Text())
+		}
+		at := f32.Pt(5, 5)
+		r.Queue(
+			pointer.Event{Kind: pointer.Press, Source: pointer.Touch, Position: at},
+			pointer.Event{Kind: pointer.Release, Source: pointer.Touch, Position: at},
+		)
+		opened = false
+		for range 3 {
+			opened = frame() == input.TextInputOpen || opened
+		}
+		if !opened {
+			t.Errorf("QuietFocus %v: a tap did not open the keyboard", quiet)
+		}
+	}
+}
