@@ -1324,3 +1324,6 @@ Run the focused check from the project root:
   not open the on-screen keyboard as it gets the focus, only as it is tapped.
   Android's view has the focus from the start, for the keys of a keyboard: it
   got it only with the on-screen one. `TestEditorQuietFocus`.
+
+- `app/window.go`: the input hint is set before the on-screen keyboard is
+  shown, not after: a browser picks the keyboard as the text area is focused.

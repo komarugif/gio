@@ -302,14 +302,15 @@ func (w *Window) updateState() {
 	}
 	w.semantic.uptodate = false
 	q := &w.queue
+	// Before the keyboard is shown, which opens as the hint tells.
+	if hint, ok := q.TextInputHint(); ok {
+		w.driver.SetInputHint(hint)
+	}
 	switch q.TextInputState() {
 	case input.TextInputOpen:
 		w.driver.ShowTextInput(true)
 	case input.TextInputClose:
 		w.driver.ShowTextInput(false)
-	}
-	if hint, ok := q.TextInputHint(); ok {
-		w.driver.SetInputHint(hint)
 	}
 	if mime, txt, html, ok := q.WriteClipboardHTML(); ok {
 		if d, ok := w.driver.(htmlClipboardWriter); ok && html != nil && mime == clipboard.TypeText {
