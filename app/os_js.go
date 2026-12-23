@@ -50,13 +50,15 @@ type window struct {
 
 	requestAnimationFrame js.Value
 	browserHistory        js.Value
-	visualViewport        js.Value
-	screenOrientation     js.Value
-	cleanfuncs            []func()
-	touches               []js.Value
-	composing             int
-	lastCursor            int
-	requestFocus          bool
+	// guarded is set while the tab's history has the entry of addHistory.
+	guarded           bool
+	visualViewport    js.Value
+	screenOrientation js.Value
+	cleanfuncs        []func()
+	touches           []js.Value
+	composing         int
+	lastCursor        int
+	requestFocus      bool
 
 	config    Config
 	inset     f32.Point
@@ -208,11 +210,27 @@ func (w *window) addEventListeners() {
 		if w.host.Truthy() && !w.primary {
 			return nil
 		}
-		if w.processEvent(key.Event{Name: key.NameBack}) {
-			return w.browserHistory.Call("forward")
+		w.guarded = false
+		if w.goBack() {
+			// Not forward to the entry left: that is another popstate, and
+			// went back a second time.
+			w.addHistory()
+			return nil
 		}
 		return w.browserHistory.Call("back")
 	})
+	if !w.host.Truthy() || w.primary {
+		// A page with nothing before it stays after a Back that nothing
+		// took, without the entry the next one is known by.
+		for _, name := range []string{"pointerdown", "keydown"} {
+			w.addEventListener(w.window, name, func(this js.Value, args []js.Value) interface{} {
+				if !w.guarded {
+					w.addHistory()
+				}
+				return nil
+			})
+		}
+	}
 	w.addEventListener(w.cnv, "mousemove", func(this js.Value, args []js.Value) interface{} {
 		w.pointerEvent(pointer.Move, 0, 0, args[0])
 		return nil
@@ -522,7 +540,25 @@ func (w *window) addEventListeners() {
 	w.addDropListeners()
 }
 
+// goBack gives the browser's Back to the window, and reports whether it takes
+// it: as key.NameBack, or as the Escape that closes what is open where there
+// is no such key.
+func (w *window) goBack() bool {
+	for _, name := range []key.Name{key.NameBack, key.NameEscape} {
+		if e := (key.Event{Name: name, State: key.Press}); w.w.WantsKey(e) {
+			w.processEvent(e)
+			e.State = key.Release
+			w.processEvent(e)
+			return true
+		}
+	}
+	return false
+}
+
+// addHistory adds an entry to the history of the tab for Back to leave, which
+// tells the page of it.
 func (w *window) addHistory() {
+	w.guarded = true
 	w.browserHistory.Call("pushState", nil, nil, w.window.Get("location").Get("href"))
 }
 

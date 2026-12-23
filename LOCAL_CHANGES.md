@@ -1295,3 +1295,10 @@ Run the focused check from the project root:
   Safari names each anew, and the list grew with every tap; the focus a tap
   asks for in the frame it drew is given at its end, inside the event, where
   iOS shows the keyboard.
+
+- `app/os_js.go`: the browser's Back. Where no filter takes `key.NameBack` it
+  is an Escape, pressed and released, if one takes that; otherwise the page is
+  left. An entry is added to the tab's history again after a Back that was
+  taken: upstream went forward to the old one, which is another `popstate`, and
+  so a second Back. A page with nothing before it stays after a Back nobody
+  took, and gets the entry with the next press or key.
