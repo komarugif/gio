@@ -1340,6 +1340,12 @@ func callStaticObjectMethod(env *C.JNIEnv, cls C.jclass, method C.jmethodID, arg
 }
 
 func callVoidMethod(env *C.JNIEnv, obj C.jobject, method C.jmethodID, args ...jvalue) error {
+	if obj == 0 {
+		// A window has no view from its activity's end to the next one's
+		// start, while the process may run on. onCreateView gives the next
+		// view what is missed here; JNI aborts the process on a null object.
+		return nil
+	}
 	C.jni_CallVoidMethodA(env, obj, method, varArgs(args))
 	return exception(env)
 }

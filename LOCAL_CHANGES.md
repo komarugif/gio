@@ -1310,6 +1310,12 @@ Run the focused check from the project root:
   `app/GioView.java`: the bars asked for before the view is in its window are
   set once it is; their icons kept the look for the other brightness.
 
+- `app/os_android.go`: a window whose activity is gone, as one swept from the
+  recent apps while a foreground service keeps the process, is without a view
+  until the next activity. An `Invalidate` or an `Option` of the program then
+  called the null view, which ends the process (`JNI DETECTED ERROR`):
+  `callVoidMethod` leaves it out.
+
 - `app/os_android.go`: a mouse's wheel turned towards the user scrolls down.
   Android's `AXIS_VSCROLL` grows the other way, and lists went backwards.
 
