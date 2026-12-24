@@ -1082,8 +1082,17 @@ func Java_org_gioui_GioView_onTouchEvent(env *C.JNIEnv, class C.jclass, handle C
 		kind = pointer.Release
 	case C.AMOTION_EVENT_ACTION_CANCEL:
 		kind = pointer.Cancel
-	case C.AMOTION_EVENT_ACTION_MOVE:
+	case C.AMOTION_EVENT_ACTION_MOVE,
+		// A mouse with no button held.
+		C.AMOTION_EVENT_ACTION_HOVER_ENTER, C.AMOTION_EVENT_ACTION_HOVER_MOVE:
 		kind = pointer.Move
+	case C.AMOTION_EVENT_ACTION_HOVER_EXIT:
+		if jbtns != 0 {
+			// A press ends the hover too, and comes next: the pointer is
+			// still there.
+			return
+		}
+		kind = pointer.Leave
 	case C.AMOTION_EVENT_ACTION_SCROLL:
 		kind = pointer.Scroll
 	default:

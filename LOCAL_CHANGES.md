@@ -1333,3 +1333,9 @@ Run the focused check from the project root:
 
 - `app/window.go`: the input hint is set before the on-screen keyboard is
   shown, not after: a browser picks the keyboard as the text area is focused.
+
+- `app/os_android.go`: a mouse moved with no button held is told at each move,
+  and its leaving the window as `pointer.Leave`. Android calls these
+  `ACTION_HOVER_MOVE` and `ACTION_HOVER_EXIT`, which were dropped: only the
+  earlier moves of a batch came, sent as `ACTION_MOVE`, so the hover stayed
+  behind the pointer, and did not follow a slow one at all.
