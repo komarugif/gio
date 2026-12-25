@@ -1366,3 +1366,10 @@ Run the focused check from the project root:
 - `text/shaper.go` (`Shaper.Detach`): moves the fonts loaded and the caches to
   another shaper, for a hidden window to let go of them while its editors
   still hold the shaper they were drawn with.
+- `app/os_wayland.go` (`bindDataDevice`): the data device's listener gets the
+  seat's key in the `callbackMap`, as the pointer's and the keyboard's do. It
+  had a key of its own, which nothing deleted: every window closed on Wayland
+  stayed in memory through its seat and display, with all the program kept
+  for it (23 MB each in the messenger). The data device manager is destroyed
+  with the display too. `TestWaylandDisplayLeavesNoCallbacks`, under a
+  compositor. Upstream has the leak.

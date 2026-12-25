@@ -631,6 +631,7 @@ func (s *wlSeat) destroy() {
 	s.flushOffers()
 	if s.dataDev != nil {
 		C.wl_data_device_release(s.dataDev)
+		s.dataDev = nil
 	}
 	if s.seat != nil {
 		callbackDelete(unsafe.Pointer(s.seat))
@@ -1831,8 +1832,10 @@ func (d *wlDisplay) bindDataDevice() {
 		if d.seat.dataDev == nil {
 			return
 		}
-		callbackStore(unsafe.Pointer(d.seat.dataDev), d.seat)
-		C.wl_data_device_add_listener(d.seat.dataDev, &C.gio_data_device_listener, unsafe.Pointer(d.seat.dataDev))
+		// Under the seat's key, as its pointer and keyboard are: one of the
+		// data device's own was never deleted, and the callbackMap kept the
+		// seat, its display and its closed window for good.
+		C.wl_data_device_add_listener(d.seat.dataDev, &C.gio_data_device_listener, unsafe.Pointer(d.seat.seat))
 	}
 }
 
@@ -2441,6 +2444,10 @@ func (d *wlDisplay) destroy() {
 	}
 	if d.decor != nil {
 		C.zxdg_decoration_manager_v1_destroy(d.decor)
+	}
+	if d.dataDeviceManager != nil {
+		C.wl_data_device_manager_destroy(d.dataDeviceManager)
+		d.dataDeviceManager = nil
 	}
 	if d.shm != nil {
 		C.wl_shm_destroy(d.shm)
