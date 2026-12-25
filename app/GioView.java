@@ -132,14 +132,21 @@ public final class GioView extends SurfaceView implements Choreographer.FrameCal
 		if (nhandle != 0) {
 			onKeyEvent(nhandle, keyCode, event.getUnicodeChar(), event.getMetaState(), true, event.getEventTime());
 		}
-		return false;
+		return isEscape(keyCode, event);
+	}
+
+	// Android makes a Back of an Escape nobody took, and the window has had it:
+	// one press would close what is open and leave the activity too. With Alt,
+	// Ctrl or Meta it is the system's.
+	private static boolean isEscape(int keyCode, KeyEvent event) {
+		return keyCode == KeyEvent.KEYCODE_ESCAPE && !event.isAltPressed() && !event.isCtrlPressed() && !event.isMetaPressed();
 	}
 
 	@Override public boolean onKeyUp(int keyCode, KeyEvent event) {
 		if (nhandle != 0) {
 			onKeyEvent(nhandle, keyCode, event.getUnicodeChar(), event.getMetaState(), false, event.getEventTime());
 		}
-		return false;
+		return isEscape(keyCode, event);
 	}
 
 	@Override public boolean onGenericMotionEvent(MotionEvent event) {

@@ -666,6 +666,71 @@ func TestPointerEnterLeaveNested(t *testing.T) {
 	assertEventPointerTypeSequence(t, events(&r, -1, filter(handler2)), pointer.Release, pointer.Leave)
 }
 
+// A handler that takes no events for a while, as a widget disabled under a
+// dialog, is told where the pointer is once it takes them again.
+func TestPointerEnterLeaveUntold(t *testing.T) {
+	handler := new(int)
+	filter := pointer.Filter{Target: handler, Kinds: pointer.Press | pointer.Release | pointer.Enter | pointer.Leave}
+	inside, outside := f32.Pt(50, 50), f32.Pt(150, 150)
+	for _, tc := range []struct {
+		name  string
+		moves []pointer.Event
+		// before is told while the handler takes events, after once it does
+		// again.
+		first         f32.Point
+		before, after []pointer.Kind
+	}{
+		{"entered", []pointer.Event{{Kind: pointer.Move, Position: inside}}, outside, nil, []pointer.Kind{pointer.Enter}},
+		{"left", []pointer.Event{{Kind: pointer.Move, Position: outside}}, inside, []pointer.Kind{pointer.Enter}, []pointer.Kind{pointer.Leave}},
+		{"left the window", []pointer.Event{{Kind: pointer.Leave, Position: outside}}, inside, []pointer.Kind{pointer.Enter}, []pointer.Kind{pointer.Leave}},
+		{"left and came back", []pointer.Event{{Kind: pointer.Move, Position: outside}, {Kind: pointer.Move, Position: inside}}, inside, []pointer.Kind{pointer.Enter}, nil},
+		{"came and left", []pointer.Event{{Kind: pointer.Move, Position: inside}, {Kind: pointer.Move, Position: outside}}, outside, nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var r Router
+			var ops op.Ops
+			// frame draws the handler, and what it is told in it.
+			frame := func(enabled bool) (told []event.Event) {
+				ops.Reset()
+				if enabled {
+					for {
+						e, ok := r.Event(filter)
+						if !ok {
+							break
+						}
+						if e := e.(pointer.Event); e.Kind != pointer.Cancel {
+							told = append(told, e)
+						}
+					}
+				}
+				area := clip.Rect(image.Rect(0, 0, 100, 100)).Push(&ops)
+				event.Op(&ops, handler)
+				area.Pop()
+				r.Frame(&ops)
+				return told
+			}
+			frame(true)
+			r.Queue(pointer.Event{Kind: pointer.Move, Position: tc.first})
+			assertEventPointerTypeSequence(t, frame(true), tc.before...)
+			for range 2 {
+				frame(false)
+			}
+			for _, e := range tc.moves {
+				r.Queue(e)
+				frame(false)
+			}
+			frame(false)
+			// The filter is known from the first frame on.
+			told := append(frame(true), frame(true)...)
+			assertEventPointerTypeSequence(t, told, tc.after...)
+			assertEventPointerTypeSequence(t, frame(true))
+			if n := len(r.lastState().pointers); tc.name == "left the window" && n != 0 {
+				t.Errorf("%d pointers tracked after it left", n)
+			}
+		})
+	}
+}
+
 func TestPointerActiveInputDisappears(t *testing.T) {
 	handler1 := new(int)
 	var ops op.Ops

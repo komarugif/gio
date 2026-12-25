@@ -1339,3 +1339,14 @@ Run the focused check from the project root:
   `ACTION_HOVER_MOVE` and `ACTION_HOVER_EXIT`, which were dropped: only the
   earlier moves of a batch came, sent as `ACTION_MOVE`, so the hover stayed
   behind the pointer, and did not follow a slow one at all.
+
+- `app/GioView.java`: an Escape of a keyboard is taken, without Alt, Ctrl and
+  Meta. Android makes a Back of an Escape no view takes, so one press closed
+  what the program had open and then left the activity.
+
+- `io/input/pointer.go`: a handler that took no pointer events as the pointer
+  entered or left it, as that of a widget disabled under a dialog, is told so
+  once it takes them again (`pointerInfo.untold`). It was not told at all, and
+  a `gesture.Click` that had seen the pointer leave dropped every click of a
+  pointer that had come back meanwhile, until it left and entered once more; one
+  that missed the leaving stayed hovered. Test: `TestPointerEnterLeaveUntold`.

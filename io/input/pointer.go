@@ -57,8 +57,18 @@ type pointerInfo struct {
 	// entered tracks the tags that contain the pointer.
 	entered []event.Tag
 
+	// untold tracks the tags that took no pointer events as the pointer
+	// entered or left them, as those of a disabled widget, and so take it
+	// for being where it was. They are told once they take events again.
+	untold []event.Tag
+
 	dataSource event.Tag // dragging source tag
 	dataTarget event.Tag // dragging target tag
+}
+
+// tracked is whether there is anything left to tell of the pointer.
+func (p *pointerInfo) tracked() bool {
+	return p.pressed || len(p.entered) > 0 || len(p.untold) > 0
 }
 
 type pointerHandler struct {
@@ -637,13 +647,20 @@ func (q *pointerQueue) Frame(handlers map[event.Tag]*handler, state pointerState
 		}
 	}
 	var evts []taggedEvent
+	// gone is whether a pointer was tracked only for those to tell it left.
+	gone := false
 	for i, p := range state.pointers {
 		changed := false
+		told := len(p.untold) > 0
 		p, evts, state.cursor, changed = q.deliverEnterLeaveEvents(handlers, state.cursor, p, evts, p.last)
-		if changed {
+		if changed || told {
 			state.pointers = slices.Clone(state.pointers)
 			state.pointers[i] = p
 		}
+		gone = gone || told && !p.tracked()
+	}
+	if gone {
+		state.pointers = slices.DeleteFunc(slices.Clone(state.pointers), func(p pointerInfo) bool { return !p.tracked() })
 	}
 	return state, evts
 }
@@ -664,6 +681,13 @@ func dropHandler(state pointerState, tag event.Tag) pointerState {
 		for _, h := range entered {
 			if h != tag {
 				p.entered = append(p.entered, h)
+			}
+		}
+		untold := p.untold
+		p.untold = nil
+		for _, h := range untold {
+			if h != tag {
+				p.untold = append(p.untold, h)
 			}
 		}
 		state.pointers = append(state.pointers, p)
@@ -778,7 +802,7 @@ func (q *pointerQueue) Push(handlers map[event.Tag]*handler, state pointerState,
 
 	p.last = e
 
-	if !p.pressed && len(p.entered) == 0 {
+	if !p.tracked() {
 		// No longer need to track pointer.
 		state.pointers = slices.Concat(state.pointers[:pidx:pidx], state.pointers[pidx+1:])
 	} else {
@@ -878,42 +902,50 @@ func (q *pointerQueue) deliverEnterLeaveEvents(handlers map[event.Tag]*handler, 
 			p.handlers = hits
 		}
 	}
-	// Deliver Leave events.
-	for _, k := range p.entered {
-		if _, found := searchTag(hits, k); found {
-			continue
-		}
+	var untold []event.Tag
+	tell := func(k event.Tag, kind pointer.Kind) {
 		h, ok := handlers[k]
 		if !ok {
-			continue
+			return
 		}
 		changed = true
 		e := e
-		e.Kind = pointer.Leave
-
+		e.Kind = kind
 		if h.filter.pointer.Matches(e) {
 			e.Position = q.invTransform(h.pointer.areaPlusOne-1, e.Position)
 			evts = append(evts, taggedEvent{tag: k, event: e})
+		} else if h.filter.pointer.kinds == 0 {
+			untold = append(untold, k)
+		}
+	}
+	// thinksInside is whether the handler of a tag takes the pointer for
+	// being inside it.
+	thinksInside := func(k event.Tag) bool {
+		_, entered := searchTag(p.entered, k)
+		_, missed := searchTag(p.untold, k)
+		return entered != missed
+	}
+	// Deliver Leave events.
+	for _, k := range p.entered {
+		if _, found := searchTag(hits, k); !found && thinksInside(k) {
+			tell(k, pointer.Leave)
+		}
+	}
+	for _, k := range p.untold {
+		if _, found := searchTag(p.entered, k); found {
+			continue
+		}
+		if _, found := searchTag(hits, k); !found {
+			tell(k, pointer.Leave)
 		}
 	}
 	// Deliver Enter events.
 	for _, k := range hits {
-		if _, found := searchTag(p.entered, k); found {
-			continue
-		}
-		h, ok := handlers[k]
-		if !ok {
-			continue
-		}
-		changed = true
-		e := e
-		e.Kind = pointer.Enter
-
-		if h.filter.pointer.Matches(e) {
-			e.Position = q.invTransform(h.pointer.areaPlusOne-1, e.Position)
-			evts = append(evts, taggedEvent{tag: k, event: e})
+		if !thinksInside(k) {
+			tell(k, pointer.Enter)
 		}
 	}
+	p.untold = untold
 	p.entered = hits
 	return p, evts, cursor, changed
 }
