@@ -58,8 +58,9 @@ type pointerInfo struct {
 	entered []event.Tag
 
 	// untold tracks the tags that took no pointer events as the pointer
-	// entered or left them, as those of a disabled widget, and so take it
-	// for being where it was. They are told once they take events again.
+	// entered or left them, as those of a disabled widget, or did not read
+	// that it did, and so take it for being where it was. They are told once
+	// they take events again.
 	untold []event.Tag
 
 	dataSource event.Tag // dragging source tag
@@ -696,6 +697,31 @@ func dropHandler(state pointerState, tag event.Tag) pointerState {
 		state.pointers = append(state.pointers, p)
 	}
 	return state
+}
+
+// missed notes that the handlers of events, each an Enter or a Leave, did not
+// read them.
+func (s pointerState) missed(events []taggedEvent) pointerState {
+	s.pointers = slices.Clone(s.pointers)
+	for _, te := range events {
+		e := te.event.(pointer.Event)
+		i := slices.IndexFunc(s.pointers, func(p pointerInfo) bool { return p.id == e.PointerID })
+		if i < 0 {
+			// It left everything, and is not tracked for that any more.
+			e.Kind = pointer.Leave
+			i = len(s.pointers)
+			s.pointers = append(s.pointers, pointerInfo{id: e.PointerID, last: e})
+		}
+		p := &s.pointers[i]
+		if j, found := searchTag(p.untold, te.tag); found {
+			// An Enter and a Leave, neither of which was read.
+			p.untold = slices.Concat(p.untold[:j:j], p.untold[j+1:])
+		} else {
+			p.untold = append(p.untold[:len(p.untold):len(p.untold)], te.tag)
+		}
+	}
+	s.pointers = slices.DeleteFunc(s.pointers, func(p pointerInfo) bool { return !p.tracked() })
+	return s
 }
 
 // pointerOf returns the pointerInfo index corresponding to the pointer in e.

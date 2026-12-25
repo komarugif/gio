@@ -1344,10 +1344,11 @@ Run the focused check from the project root:
   Meta. Android makes a Back of an Escape no view takes, so one press closed
   what the program had open and then left the activity.
 
-- `io/input/pointer.go`: a handler that took no pointer events as the pointer
-  entered or left it, as that of a widget disabled under a dialog, is told so
+- `io/input/pointer.go`, `io/input/router.go`: a handler that took no pointer
+  events as the pointer entered or left it, as that of a widget disabled under
+  a dialog, or that was told and disabled before it read it, is told so
   once it takes them again (`pointerInfo.untold`), and a frame is asked for to
   show it. It was not told at all, and a `gesture.Click` that had seen the
   pointer leave dropped every click of a pointer that had come back meanwhile,
   until it left and entered once more; one that missed the leaving stayed
-  hovered. Test: `TestPointerEnterLeaveUntold`.
+  hovered. Tests: `TestPointerEnterLeaveUntold`, `TestPointerLeaveUnread`.

@@ -735,6 +735,70 @@ func TestPointerEnterLeaveUntold(t *testing.T) {
 	}
 }
 
+// A dialog opens over a handler that has the pointer: it is told so in the
+// frame that draws the dialog, and takes no events, and so does not read it,
+// from the next one on.
+func TestPointerLeaveUnread(t *testing.T) {
+	inside, outside := f32.Pt(50, 50), f32.Pt(150, 150)
+	for _, tc := range []struct {
+		name  string
+		moves []f32.Point
+		want  []pointer.Kind
+	}{
+		{"stayed", nil, nil},
+		{"left", []f32.Point{outside}, []pointer.Kind{pointer.Leave}},
+		{"left and came back", []f32.Point{outside, inside}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			handler, dialog := new(int), new(int)
+			kinds := pointer.Press | pointer.Release | pointer.Enter | pointer.Leave
+			var r Router
+			var ops op.Ops
+			frame := func(enabled, covered bool) (told []event.Event) {
+				ops.Reset()
+				read := func(tag event.Tag) (all []event.Event) {
+					for {
+						e, ok := r.Event(pointer.Filter{Target: tag, Kinds: kinds})
+						if !ok {
+							return all
+						}
+						if e := e.(pointer.Event); e.Kind != pointer.Cancel {
+							all = append(all, e)
+						}
+					}
+				}
+				if enabled {
+					told = read(handler)
+				}
+				area := clip.Rect(image.Rect(0, 0, 100, 100)).Push(&ops)
+				event.Op(&ops, handler)
+				area.Pop()
+				if covered {
+					read(dialog)
+					area := clip.Rect(image.Rect(0, 0, 200, 200)).Push(&ops)
+					event.Op(&ops, dialog)
+					area.Pop()
+				}
+				r.Frame(&ops)
+				return told
+			}
+			frame(true, false)
+			r.Queue(pointer.Event{Kind: pointer.Move, Position: inside})
+			assertEventPointerTypeSequence(t, frame(true, false), pointer.Enter)
+			frame(true, true)
+			frame(false, true)
+			for _, at := range tc.moves {
+				r.Queue(pointer.Event{Kind: pointer.Move, Position: at})
+				frame(false, true)
+			}
+			frame(false, false)
+			told := append(frame(true, false), frame(true, false)...)
+			assertEventPointerTypeSequence(t, told, tc.want...)
+			assertEventPointerTypeSequence(t, frame(true, false))
+		})
+	}
+}
+
 func TestPointerActiveInputDisappears(t *testing.T) {
 	handler1 := new(int)
 	var ops op.Ops

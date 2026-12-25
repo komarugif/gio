@@ -335,12 +335,31 @@ func (q *Router) collapseState(idx int) {
 	q.changes = append(q.changes[:1], q.changes[idx+1:]...)
 }
 
+// unreadCrossings returns the Enter and Leave events of changes that their
+// handlers did not read, and so do not know of.
+func unreadCrossings(changes []stateChange) []taggedEvent {
+	var unread []taggedEvent
+	for _, ch := range changes {
+		for _, te := range ch.events {
+			if e, ok := te.event.(pointer.Event); ok && e.Kind&(pointer.Enter|pointer.Leave) != 0 {
+				unread = append(unread, te)
+			}
+		}
+	}
+	return unread
+}
+
 // Frame completes the current frame and starts a new with the
 // handlers from the frame argument. Remaining events are discarded,
 // unless they were deferred by a command.
 func (q *Router) Frame(frame *op.Ops) {
 	var remaining []event.Event
 	if n := len(q.changes); n > 0 {
+		unread := q.changes
+		if q.deferring {
+			unread = unread[:1]
+		}
+		missed := unreadCrossings(unread)
 		if q.deferring {
 			// Collect events for replay.
 			for _, ch := range q.changes[1:] {
@@ -351,6 +370,10 @@ func (q *Router) Frame(frame *op.Ops) {
 			// Collapse state.
 			state := q.changes[n-1].state
 			q.changes = append(q.changes[:0], stateChange{state: state})
+		}
+		if len(missed) > 0 {
+			st := &q.changes[0].state
+			st.pointerState = st.pointerState.missed(missed)
 		}
 	}
 	for _, rc := range q.transfers {
