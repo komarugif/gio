@@ -1848,8 +1848,13 @@ func (d *wlDisplay) dispatch() error {
 		syscall.PollFd{Fd: int32(dispfd), Events: syscall.POLLIN | syscall.POLLERR},
 		syscall.PollFd{Fd: int32(d.notify.read), Events: syscall.POLLIN | syscall.POLLERR},
 	)
+	wait := -1
 	for C.wl_display_prepare_read(d.disp) != 0 {
-		C.wl_display_dispatch_pending(d.disp)
+		// Events read elsewhere, as eglSwapBuffers does: they are delivered
+		// before the next one is waited for.
+		if C.wl_display_dispatch_pending(d.disp) > 0 {
+			wait = 0
+		}
 	}
 	dispFd := &pollfds[0]
 	if ret, err := C.wl_display_flush(d.disp); ret < 0 {
@@ -1861,7 +1866,7 @@ func (d *wlDisplay) dispatch() error {
 		// POLLOUT to know when we can write again.
 		dispFd.Events |= syscall.POLLOUT
 	}
-	if _, err := syscall.Poll(pollfds, -1); err != nil && err != syscall.EINTR {
+	if _, err := syscall.Poll(pollfds, wait); err != nil && err != syscall.EINTR {
 		C.wl_display_cancel_read(d.disp)
 		return fmt.Errorf("wayland: poll failed: %v", err)
 	}

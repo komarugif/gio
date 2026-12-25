@@ -287,6 +287,19 @@ func NewShaper(options ...ShaperOption) *Shaper {
 	return l
 }
 
+// Detach moves the fonts l loaded, and the glyphs and lines it caches, to a
+// shaper of their own, and leaves l as new: it loads the fonts again once it
+// is used. Widgets keep the shaper they were last laid out with, an [Editor]
+// among them; a program that lets go of the shaper it draws with, for a
+// window hidden, detaches it for the memory not to stay with them.
+//
+// [Editor]: https://pkg.go.dev/gioui.org/widget#Editor
+func (l *Shaper) Detach() *Shaper {
+	moved := *l
+	*l = Shaper{config: l.config}
+	return &moved
+}
+
 func (l *Shaper) init() {
 	if l.initialized {
 		return

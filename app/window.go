@@ -470,6 +470,10 @@ func (c *callbacks) ProcessEvent(e event.Event) bool {
 	return c.w.processEvent(e)
 }
 
+// pending reports whether an event processed waits to be delivered: a driver
+// that would block for the next one returns instead.
+func (c *callbacks) pending() bool { return c.w.coalesced.pending() }
+
 // SemanticRoot returns the ID of the semantic root.
 func (c *callbacks) SemanticRoot() input.SemanticID {
 	c.w.updateSemantics()
@@ -647,6 +651,12 @@ func (c *callbacks) Invalidate() {
 
 func (c *callbacks) nextEvent() (event.Event, bool) {
 	return c.w.nextEvent()
+}
+
+// pending reports whether nextEvent has an event to deliver.
+func (s *eventSummary) pending() bool {
+	return s.framePending || s.view != nil || s.destroy != nil || s.cfg != nil ||
+		len(s.drops) > 0 || len(s.passed) > 0 || s.frame != nil || s.wakeup
 }
 
 func (w *Window) nextEvent() (event.Event, bool) {

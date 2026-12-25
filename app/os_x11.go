@@ -525,7 +525,9 @@ func (w *x11Window) dispatch() {
 		// handleEvents received a close request and destroyed the window.
 		return
 	}
-	if !syn {
+	// An event with nothing to draw, such as the window being minimized, is
+	// delivered now: it waited here for the next one of the X server.
+	if !syn && !w.w.pending() {
 		anim = w.animating && !w.config.Suspended && w.config.Mode != Minimized
 		if !anim && !w.xi2Flinging() {
 			// Clear poll events.

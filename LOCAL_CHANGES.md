@@ -1352,3 +1352,17 @@ Run the focused check from the project root:
   pointer leave dropped every click of a pointer that had come back meanwhile,
   until it left and entered once more; one that missed the leaving stayed
   hovered. Tests: `TestPointerEnterLeaveUntold`, `TestPointerLeaveUnread`.
+- `app/window.go` (`eventSummary.pending`), `app/os_x11.go`,
+  `app/os_wayland.go`: an event that came with nothing to draw is delivered
+  before the loop waits for the next one. On X11 `dispatch` took the events
+  there were, and with none of them asking for a frame it blocked in `poll`:
+  a window minimized while it drew was told of it only by the next event, the
+  one that showed it again, and gave back none of its memory meanwhile. On
+  Wayland the same went for events `eglSwapBuffers` had read. Upstream waits.
+- `gpu/gpu.go` (`outOfClip`): a path wholly outside its clip or the viewport
+  gets no vertices. A long text partly in view had those of all its lines
+  built in every frame, 18 MB of them for one message, in buffers that stay
+  as large for 600 frames. Upstream builds them all.
+- `text/shaper.go` (`Shaper.Detach`): moves the fonts loaded and the caches to
+  another shaper, for a hidden window to let go of them while its editors
+  still hold the shaper they were drawn with.

@@ -1253,6 +1253,21 @@ func (d *drawOps) newPathOp() *pathOp {
 	return &d.pathOpCache[len(d.pathOpCache)-1]
 }
 
+// outOfClip reports whether a path of bounds, before the transform of trans
+// and off, is wholly outside the clip it is in or the viewport, and returns
+// its bounds after trans.
+func outOfClip(state *drawState, viewport, bounds f32.Rectangle, trans f32.Affine2D, off f32.Point) (f32.Rectangle, bool) {
+	// The bounds of a path are recorded rounded to the nearest pixel.
+	bounds.Min = bounds.Min.Sub(f32.Pt(1, 1))
+	bounds.Max = bounds.Max.Add(f32.Pt(1, 1))
+	bounds = transformBounds(cornersOf(bounds, trans))
+	in := viewport
+	if state.cpath != nil {
+		in = in.Intersect(state.cpath.intersect)
+	}
+	return bounds, in.Intersect(bounds.Add(off)).Empty()
+}
+
 // addClipPath adds a clip, a path when aux is not empty; verts is where the
 // path's vertices start in vertCache, when they were built in the frame.
 func (d *drawOps) addClipPath(state *drawState, aux []byte, verts int, auxKey opKey, bounds f32.Rectangle, off f32.Point) {
@@ -1436,6 +1451,12 @@ loop:
 					// Since the GPU data exists in the cache aux will not be used.
 					// Why is this not used for the offset shapes?
 					bounds = v.bounds
+				} else if out, ok := outOfClip(&state, viewport, bounds, trans, off); ok {
+					// Nothing of the path is seen, and nothing drawn in it:
+					// the lines of a long text above and below the view.
+					d.addClipPath(&state, nil, -1, opKey{}, out, off)
+					quads = quadsOp{}
+					continue
 				} else {
 					var pathData []byte
 					verts = len(d.vertCache)
@@ -1946,20 +1967,16 @@ func decodeToOutlineQuads(qs *quadSplitter, tr f32.Affine2D, pathData []byte) {
 	}
 }
 
-// create GPU vertices for transformed r, find the bounds and establish texture transform.
-func (d *drawOps) boundsForTransformedRect(r f32.Rectangle, tr f32.Affine2D) (aux []byte, bnd f32.Rectangle, ptr f32.Affine2D) {
-	ptr = f32.AffineId()
-	if tr == f32.AffineId() {
-		// fast-path to allow blitting of pure rectangles.
-		bnd = r
-		return
-	}
-
-	// transform all corners, find new bounds
-	corners := [4]f32.Point{
+// cornersOf returns the corners of r transformed by tr.
+func cornersOf(r f32.Rectangle, tr f32.Affine2D) [4]f32.Point {
+	return [4]f32.Point{
 		tr.Transform(r.Min), tr.Transform(f32.Pt(r.Max.X, r.Min.Y)),
 		tr.Transform(r.Max), tr.Transform(f32.Pt(r.Min.X, r.Max.Y)),
 	}
+}
+
+// transformBounds returns the bounds of corners.
+func transformBounds(corners [4]f32.Point) (bnd f32.Rectangle) {
 	bnd.Min = f32.Pt(math.MaxFloat32, math.MaxFloat32)
 	bnd.Max = f32.Pt(-math.MaxFloat32, -math.MaxFloat32)
 	for _, c := range corners {
@@ -1976,6 +1993,21 @@ func (d *drawOps) boundsForTransformedRect(r f32.Rectangle, tr f32.Affine2D) (au
 			bnd.Max.Y = c.Y
 		}
 	}
+	return bnd
+}
+
+// create GPU vertices for transformed r, find the bounds and establish texture transform.
+func (d *drawOps) boundsForTransformedRect(r f32.Rectangle, tr f32.Affine2D) (aux []byte, bnd f32.Rectangle, ptr f32.Affine2D) {
+	ptr = f32.AffineId()
+	if tr == f32.AffineId() {
+		// fast-path to allow blitting of pure rectangles.
+		bnd = r
+		return
+	}
+
+	// transform all corners, find new bounds
+	corners := cornersOf(r, tr)
+	bnd = transformBounds(corners)
 
 	// build the GPU vertices
 	l := len(d.vertCache)
