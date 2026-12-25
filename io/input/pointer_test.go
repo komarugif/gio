@@ -721,7 +721,11 @@ func TestPointerEnterLeaveUntold(t *testing.T) {
 			}
 			frame(false)
 			// The filter is known from the first frame on.
-			told := append(frame(true), frame(true)...)
+			told := frame(true)
+			if _, wakes := r.WakeupTime(); wakes != (len(tc.after) > 0) {
+				t.Errorf("another frame asked for: %v", wakes)
+			}
+			told = append(told, frame(true)...)
 			assertEventPointerTypeSequence(t, told, tc.after...)
 			assertEventPointerTypeSequence(t, frame(true))
 			if n := len(r.lastState().pointers); tc.name == "left the window" && n != 0 {

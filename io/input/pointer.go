@@ -628,7 +628,9 @@ func (q *pointerQueue) reset() {
 	}
 }
 
-func (q *pointerQueue) Frame(handlers map[event.Tag]*handler, state pointerState) (pointerState, []taggedEvent) {
+// Frame reports too whether a handler was told where the pointer has gone while
+// it took no events: it needs another frame to show it.
+func (q *pointerQueue) Frame(handlers map[event.Tag]*handler, state pointerState) (pointerState, []taggedEvent, bool) {
 	for _, h := range handlers {
 		if h.pointer.areaPlusOne != 0 {
 			area := &q.areas[h.pointer.areaPlusOne-1]
@@ -648,21 +650,22 @@ func (q *pointerQueue) Frame(handlers map[event.Tag]*handler, state pointerState
 	}
 	var evts []taggedEvent
 	// gone is whether a pointer was tracked only for those to tell it left.
-	gone := false
+	gone, late := false, false
 	for i, p := range state.pointers {
 		changed := false
-		told := len(p.untold) > 0
+		told, before := len(p.untold) > 0, len(evts)
 		p, evts, state.cursor, changed = q.deliverEnterLeaveEvents(handlers, state.cursor, p, evts, p.last)
 		if changed || told {
 			state.pointers = slices.Clone(state.pointers)
 			state.pointers[i] = p
 		}
 		gone = gone || told && !p.tracked()
+		late = late || told && len(evts) > before
 	}
 	if gone {
 		state.pointers = slices.DeleteFunc(slices.Clone(state.pointers), func(p pointerInfo) bool { return !p.tracked() })
 	}
-	return state, evts
+	return state, evts, late
 }
 
 func dropHandler(state pointerState, tag event.Tag) pointerState {

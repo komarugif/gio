@@ -1346,7 +1346,8 @@ Run the focused check from the project root:
 
 - `io/input/pointer.go`: a handler that took no pointer events as the pointer
   entered or left it, as that of a widget disabled under a dialog, is told so
-  once it takes them again (`pointerInfo.untold`). It was not told at all, and
-  a `gesture.Click` that had seen the pointer leave dropped every click of a
-  pointer that had come back meanwhile, until it left and entered once more; one
-  that missed the leaving stayed hovered. Test: `TestPointerEnterLeaveUntold`.
+  once it takes them again (`pointerInfo.untold`), and a frame is asked for to
+  show it. It was not told at all, and a `gesture.Click` that had seen the
+  pointer leave dropped every click of a pointer that had come back meanwhile,
+  until it left and entered once more; one that missed the leaving stayed
+  hovered. Test: `TestPointerEnterLeaveUntold`.
