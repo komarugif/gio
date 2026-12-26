@@ -553,12 +553,14 @@ func Java_org_gioui_GioView_onStopView(env *C.JNIEnv, class C.jclass, handle C.j
 	w := cgo.Handle(handle).Value().(*window)
 	w.started = false
 	w.visible = false
+	w.setSuspended(true)
 }
 
 //export Java_org_gioui_GioView_onStartView
 func Java_org_gioui_GioView_onStartView(env *C.JNIEnv, class C.jclass, handle C.jlong) {
 	w := cgo.Handle(handle).Value().(*window)
 	w.started = true
+	w.setSuspended(false)
 	if w.win != nil {
 		w.setVisible(env)
 	}
@@ -567,14 +569,14 @@ func Java_org_gioui_GioView_onStartView(env *C.JNIEnv, class C.jclass, handle C.
 //export Java_org_gioui_GioView_onSurfaceDestroyed
 func Java_org_gioui_GioView_onSurfaceDestroyed(env *C.JNIEnv, class C.jclass, handle C.jlong) {
 	w := cgo.Handle(handle).Value().(*window)
-	w.win = nil
+	w.setNativeWindow(nil)
 	w.visible = false
 }
 
 //export Java_org_gioui_GioView_onSurfaceChanged
 func Java_org_gioui_GioView_onSurfaceChanged(env *C.JNIEnv, class C.jclass, handle C.jlong, surf C.jobject) {
 	w := cgo.Handle(handle).Value().(*window)
-	w.win = C.ANativeWindow_fromSurface(env, surf)
+	w.setNativeWindow(C.ANativeWindow_fromSurface(env, surf))
 	if w.started {
 		w.setVisible(env)
 	}
@@ -833,6 +835,29 @@ func (w *window) detach(env *C.JNIEnv) {
 	w.handle.Delete()
 	C.jni_DeleteGlobalRef(env, w.view)
 	w.view = 0
+	// The view tells of its surface no more.
+	w.setNativeWindow(nil)
+	w.visible = false
+}
+
+// setNativeWindow takes over the reference to win, which may be nil, and lets
+// go of the one before. The surface of the GPU context has a reference of its
+// own.
+func (w *window) setNativeWindow(win *C.ANativeWindow) {
+	if w.win != nil {
+		C.ANativeWindow_release(w.win)
+	}
+	w.win = win
+}
+
+// setSuspended tells the program that its activity is stopped, out of sight,
+// and has the window give back its GPU context meanwhile.
+func (w *window) setSuspended(suspended bool) {
+	if w.config.Suspended == suspended {
+		return
+	}
+	w.config.Suspended = suspended
+	w.processEvent(ConfigEvent{Config: w.config})
 }
 
 func (w *window) setVisible(env *C.JNIEnv) {

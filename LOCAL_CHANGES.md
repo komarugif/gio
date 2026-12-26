@@ -1373,3 +1373,11 @@ Run the focused check from the project root:
   for it (23 MB each in the messenger). The data device manager is destroyed
   with the display too. `TestWaylandDisplayLeavesNoCallbacks`, under a
   compositor. Upstream has the leak.
+- `app/os_android.go`: an activity stopped, out of sight, is told as
+  `Config.Suspended`, as a minimized window of a desktop: the window gives back
+  its GPU context, and the program can let go of what it draws with. Nothing
+  told of it before, and a client in the background kept all of it.
+- `app/os_android.go`: the `ANativeWindow` of a surface is released
+  (`setNativeWindow`). `ANativeWindow_fromSurface` takes a reference at each
+  `surfaceChanged`, a return from the background or a change of size, and
+  nothing gave it back.
