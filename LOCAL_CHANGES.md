@@ -1359,6 +1359,10 @@ Run the focused check from the project root:
   a window minimized while it drew was told of it only by the next event, the
   one that showed it again, and gave back none of its memory meanwhile. On
   Wayland the same went for events `eglSwapBuffers` had read. Upstream waits.
+  `app/os_android.go` and `app/os_js.go` (`processEvent`) too: an activity
+  stopped with nothing to draw was never told of, for the event of its start
+  took the place of the one that waited, and a client that locks when it is
+  out of sight came back unlocked.
 - `gpu/gpu.go` (`outOfClip`): a path wholly outside its clip or the viewport
   gets no vertices. A long text partly in view had those of all its lines
   built in every frame, 18 MB of them for one message, in buffers that stay

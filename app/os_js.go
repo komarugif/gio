@@ -635,14 +635,16 @@ func (w *window) ProcessEvent(e event.Event) {
 }
 
 func (w *window) processEvent(e event.Event) bool {
-	if !w.w.ProcessEvent(e) {
-		return false
+	handled := w.w.ProcessEvent(e)
+	// What asks for no frame is delivered too, as in a hidden page, which
+	// gets none.
+	if handled || w.w.pending() {
+		select {
+		case w.wakeups <- struct{}{}:
+		default:
+		}
 	}
-	select {
-	case w.wakeups <- struct{}{}:
-	default:
-	}
-	return true
+	return handled
 }
 
 func (w *window) Event() event.Event {

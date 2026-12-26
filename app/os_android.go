@@ -704,11 +704,13 @@ func (w *window) ProcessEvent(e event.Event) {
 }
 
 func (w *window) processEvent(e event.Event) bool {
-	if !w.callbacks.ProcessEvent(e) {
-		return false
+	handled := w.callbacks.ProcessEvent(e)
+	// What asks for no frame is delivered too: an activity stopped was told
+	// of by the next event, the one that started it again and took its place.
+	if handled || w.callbacks.pending() {
+		w.loop.FlushEvents()
 	}
-	w.loop.FlushEvents()
-	return true
+	return handled
 }
 
 func (w *window) Event() event.Event {
